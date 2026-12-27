@@ -30,13 +30,13 @@ Use Node.js 22.9+ and npm 11. The dev command uses `wrangler.test.toml` with `--
 
 ## Coverage
 
-- 27 HTTP test cases through `SELF.fetch`: DCR registration, browser consent/login, Android approval, token exchange, session lookup/status/completion, revoke, and authenticated MCP requests.
+- 28 HTTP test cases through `SELF.fetch`: DCR registration, browser consent/login, Android approval, token exchange, session lookup/status/completion, revoke, and authenticated MCP requests.
 - A regression test imports `OAuthAtomicState` from the actual Worker entrypoint and resolves the same class through `env.OAUTH_ATOMIC_STATE` after an HTTP-created session.
 - Wrong PKCE, client ID, redirect URI, expiry, replay, parallel token exchange, and parallel session approval.
 - Browser CSRF rejection and atomic CSRF rotation after failed credentials.
 - ChatGPT refresh-token rotation and server-allowlisted Google/Gemini Persistent Linking (same refresh token retained, expiry extended, client and account owner checked).
 - Dynamic clients named `Google` and `Gemini` do not receive Persistent Linking.
-- Android link-code success, expiry, replay, owner mismatch, session binding and parallel consumption through HTTP; code consumption and OAuth approval/code issuance share one SQLite transaction.
+- Android link-code success, expiry, replay, owner mismatch, session binding, same-session confirmation race and cross-session parallel consumption through HTTP; code consumption and OAuth approval/code issuance share one SQLite transaction.
 - MCP `initialize` and `tools/list` after OAuth-issued access tokens.
 - SQLite primitive tests independently verify transaction-level code consumption, session claims, client binding, and refresh-token ownership.
 
