@@ -18,9 +18,11 @@ async function post(path, body, headers = {}) {
   return SELF.fetch(BASE + path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", ...headers },
     body: body instanceof URLSearchParams ? body.toString() : new URLSearchParams(body).toString() });
 }
+let registrationIp = 1;
 async function register(clientName = "ChatGPT", redirect = "https://client.example/callback") {
+  const ip = "192.0.2." + (registrationIp++);
   const response = await SELF.fetch(BASE + "/oauth/register", { method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
     body: JSON.stringify({ client_name: clientName, redirect_uris: [redirect], token_endpoint_auth_method: "none",
       grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] }) });
   expect(response.status).toBe(201);
