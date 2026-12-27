@@ -133,46 +133,6 @@ export class OAuthAtomicState extends DurableObject {
     return row || null;
   }
 
-  async consumeAndroidLinkCode(codeHash, sessionId, now) {
-    return this.ctx.storage.transactionSync(() => {
-      const link = this.ctx.storage.sql.exec(
-        `SELECT card_hash, card_id, expires_at, bound_session_id, consumed_at
-         FROM android_link_codes WHERE code_hash = ?`,
-        codeHash,
-      ).toArray()[0];
-      if (!link || link.expires_at < now || link.consumed_at !== null ||
-          (link.bound_session_id && link.bound_session_id !== sessionId)) return null;
-      const session = this.ctx.storage.sql.exec(
-        `SELECT payload_json FROM oauth_sessions
-         WHERE session_id = ? AND status = 'pending' AND expires_at >= ? AND consumed_at IS NULL`,
-        sessionId, now,
-      ).toArray()[0];
-      if (!session || !link.card_hash || !link.card_id) return null;
-      const payload = JSON.parse(session.payload_json);
-      if ((payload.card_hash && payload.card_hash !== link.card_hash) ||
-          (payload.card_id && payload.card_id !== link.card_id)) return null;
-
-      const consumed = this.ctx.storage.sql.exec(
-        `UPDATE android_link_codes
-         SET bound_session_id = ?, consumed_at = ?
-         WHERE code_hash = ? AND expires_at >= ? AND consumed_at IS NULL
-           AND (bound_session_id IS NULL OR bound_session_id = ?)
-         RETURNING code_hash`,
-        sessionId, now, codeHash, now, sessionId,
-      );
-      if (consumed.toArray().length !== 1) return null;
-
-      const nextPayload = { ...payload, card_hash: link.card_hash, card_id: link.card_id };
-      const updated = this.ctx.storage.sql.exec(
-        `UPDATE oauth_sessions SET payload_json = ?
-         WHERE session_id = ? AND status = 'pending' AND expires_at >= ? AND consumed_at IS NULL
-         RETURNING session_id`,
-        JSON.stringify(nextPayload), sessionId, now,
-      );
-      if (updated.toArray().length !== 1) throw new Error("OAuth session binding lost; transaction rolled back");
-      return { card_hash: link.card_hash, card_id: link.card_id, session_id: sessionId };
-    });
-  }
 
   async storeRefreshToken(tokenHash, clientId, cardHash, expiresAt, payload = {}) {
     const result = this.ctx.storage.sql.exec(
@@ -288,6 +248,10 @@ export class OAuthAtomicState extends DurableObject {
         .toArray()[0];
       if (!session) return null;
       let sessionPayload = JSON.parse(session.payload_json);
+      if (sessionPayload.client_id !== codeRecord.client_id ||
+          sessionPayload.redirect_uri !== codeRecord.redirect_uri ||
+          sessionPayload.code_challenge !== codeRecord.code_challenge ||
+          !Array.isArray(sessionPayload.scopes)) return null;
       if (androidLinkCodeHash) {
         const link = this.ctx.storage.sql.exec(
           `SELECT card_hash, card_id, expires_at, bound_session_id, consumed_at
@@ -297,6 +261,7 @@ export class OAuthAtomicState extends DurableObject {
         if (!link || link.expires_at < now || link.consumed_at !== null ||
             !link.card_hash || !link.card_id ||
             (link.bound_session_id && link.bound_session_id !== sessionId) ||
+            link.card_hash !== codeRecord.card_hash || link.card_id !== codeRecord.card_id ||
             (sessionPayload.card_hash && sessionPayload.card_hash !== link.card_hash) ||
             (sessionPayload.card_id && sessionPayload.card_id !== link.card_id)) return null;
         const consumedLink = this.ctx.storage.sql.exec(
@@ -316,12 +281,10 @@ export class OAuthAtomicState extends DurableObject {
         );
         if (bindOwner.toArray().length !== 1) throw new Error("OAuth session owner binding lost; transaction rolled back");
       }
-      if (sessionPayload.client_id !== codeRecord.client_id ||
-          sessionPayload.redirect_uri !== codeRecord.redirect_uri ||
-          sessionPayload.code_challenge !== codeRecord.code_challenge ||
-          !Array.isArray(sessionPayload.scopes) ||
-          (sessionPayload.card_hash && sessionPayload.card_hash !== codeRecord.card_hash) ||
-          (sessionPayload.card_id && sessionPayload.card_id !== codeRecord.card_id)) return null;
+      if ((sessionPayload.card_hash && sessionPayload.card_hash !== codeRecord.card_hash) ||
+          (sessionPayload.card_id && sessionPayload.card_id !== codeRecord.card_id)) {
+        throw new Error("Android link owner changed during approval transaction");
+      }
 
       const inserted = this.ctx.storage.sql.exec(
         `INSERT INTO authorization_codes
@@ -336,7 +299,7 @@ export class OAuthAtomicState extends DurableObject {
         codeRecord.expires_at,
         JSON.stringify(codeRecord),
       );
-      if (inserted.toArray().length !== 1) return null;
+      if (inserted.toArray().length !== 1) throw new Error("Authorization code collision; transaction rolled back");
 
       const changed = this.ctx.storage.sql.exec(
         `UPDATE oauth_sessions
