@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { OAuthAtomicState } from "../worker.js";
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
@@ -39,13 +40,35 @@ async function authorize(client, redirect, verifier = random("verifier-012345678
   expect(sessionId).toBeTruthy(); expect(csrf).toBeTruthy();
   return { sessionId, csrf, verifier, html };
 }
-async function seedLinkCode(cardHash = "synthetic-student-hash-0001", cardId = "TEST0001") {
-  const code = String(100000 + Math.floor(Math.random() * 899999));
-  const codeHash = await sha256("link:" + code);
-  await env.Tablics.put("mcp:link:" + codeHash, JSON.stringify({ card_hash: cardHash, card_id: cardId,
-    created_at: now(), expires_at: now() + 300 }), { expirationTtl: 300 });
-  return code;
+let linkCodeIp = 1;
+async function seedLinkAccount() {
+  const cardHash = random("link-student-"), cardId = "L" + random().slice(0, 10).toUpperCase();
+  const password = "Synthetic-Link-Password-123!";
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 10000 }, key, 256));
+  await env.Tablics.put("account:" + cardHash, JSON.stringify({ cardId, passwordHash: "PBKDF2_SHA256:" + hex(salt) + ":" + hex(bits) }));
+  return { cardHash, cardId, password };
 }
+async function seedLinkCodeRecord({ sessionId = null, expiresAt = null } = {}) {
+  const owner = await seedLinkAccount(), code = String(100000 + Math.floor(Math.random() * 899999));
+  if (expiresAt !== null) {
+    const stub = env.OAUTH_ATOMIC_STATE.get(env.OAUTH_ATOMIC_STATE.idFromName("tablics-oauth-global"));
+    const created = await stub.createAndroidLinkCode(await sha256("link:" + code), owner.cardHash, owner.cardId, expiresAt, now(), sessionId);
+    expect(created).toBe(true);
+  } else {
+    const ip = "198.51.100." + (linkCodeIp++);
+    const response = await SELF.fetch(BASE + "/api/mcp/link-code", { method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
+      body: JSON.stringify({ cardHash: owner.cardHash, password: owner.password, ...(sessionId ? { sessionId } : {}) }) });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.linkCode).toMatch(/^\\d{6}$/);
+    return { ...owner, code: body.linkCode };
+  }
+  return { ...owner, code };
+}
+async function seedLinkCode(options = {}) { return (await seedLinkCodeRecord(options)).code; }
 async function appApprove(sessionId, linkCode, decision = "approve") {
   return SELF.fetch(BASE + "/oauth/app-approve", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ sessionId, linkCode, decision }) });
@@ -64,8 +87,8 @@ async function exchange(clientId, code, redirect, verifier, overrides = {}) {
   return post("/oauth/token", { grant_type: "authorization_code", client_id: overrides.client_id || clientId,
     code, redirect_uri: overrides.redirect_uri || redirect, code_verifier: overrides.code_verifier || verifier });
 }
-async function tokenFor(client, redirect, cardHash = "synthetic-student-hash-0001") {
-  const code = await getCode(client, redirect, await seedLinkCode(cardHash));
+async function tokenFor(client, redirect) {
+  const code = await getCode(client, redirect, await seedLinkCode());
   const response = await exchange(client.client_id, code.code, redirect, code.verifier);
   expect(response.status).toBe(200);
   return { response, token: await response.json(), flow: code };
@@ -80,6 +103,16 @@ async function seedBrowserAccount() {
 }
 
 describe("OAuth HTTP handlers — SELF.fetch, isolated Worker + SQLite DO", () => {
+  it("uses the Durable Object exported by the actual Worker and resolves it through the configured binding", async () => {
+    expect(typeof OAuthAtomicState).toBe("function");
+    const client = await register(), flow = await authorize(client, "https://client.example/callback");
+    const stub = env.OAUTH_ATOMIC_STATE.get(env.OAUTH_ATOMIC_STATE.idFromName("tablics-oauth-global"));
+    const session = await stub.getSession(flow.sessionId);
+    expect(session).not.toBeNull();
+    expect(session.payload.client_id).toBe(client.client_id);
+  });
+
+
   it("registers a public OAuth client through HTTP", async () => {
     const c = await register();
     expect(c.client_id).toMatch(/^tb_/);
@@ -167,6 +200,36 @@ describe("OAuth HTTP handlers — SELF.fetch, isolated Worker + SQLite DO", () =
     expect(results.filter(r => r.status === 400)).toHaveLength(1);
   });
 
+  it("rejects replay of an Android link code across separate OAuth sessions", async () => {
+    const c = await register(), a = await authorize(c, "https://client.example/callback"), b = await authorize(c, "https://client.example/callback");
+    const linkCode = await seedLinkCode();
+    expect((await appApprove(a.sessionId, linkCode)).status).toBe(200);
+    expect((await appApprove(b.sessionId, linkCode)).status).toBe(401);
+  });
+
+  it("rejects an expired Android link code through the app-approve HTTP route", async () => {
+    const c = await register(), flow = await authorize(c, "https://client.example/callback");
+    const link = await seedLinkCodeRecord({ expiresAt: now() - 1 });
+    const response = await appApprove(flow.sessionId, link.code);
+    expect(response.status).toBe(401);
+  });
+
+  it("rejects a link code when the account owner no longer matches", async () => {
+    const c = await register(), flow = await authorize(c, "https://client.example/callback");
+    const link = await seedLinkCodeRecord();
+    const owner = await env.Tablics.get("account:" + link.cardHash, "json");
+    await env.Tablics.put("account:" + link.cardHash, JSON.stringify({ ...owner, cardId: "OTHER-OWNER" }));
+    const response = await appApprove(flow.sessionId, link.code);
+    expect(response.status).toBe(401);
+  });
+
+  it("rejects an Android link code bound to a different OAuth session", async () => {
+    const c = await register(), a = await authorize(c, "https://client.example/callback"), b = await authorize(c, "https://client.example/callback");
+    const link = await seedLinkCodeRecord({ sessionId: a.sessionId });
+    expect((await appApprove(b.sessionId, link.code)).status).toBe(401);
+    expect((await appApprove(a.sessionId, link.code)).status).toBe(200);
+  });
+
   it("allows exactly one of two parallel Android approvals", async () => {
     const c = await register(), flow = await authorize(c, "https://client.example/callback");
     const code = await seedLinkCode();
@@ -184,16 +247,38 @@ describe("OAuth HTTP handlers — SELF.fetch, isolated Worker + SQLite DO", () =
     expect(next.refresh_token).not.toBe(token.refresh_token);
   });
 
-  it("keeps the same Google/Gemini refresh token and extends its lifetime", async () => {
-    const c = await register("Google"), { token } = await tokenFor(c, "https://client.example/callback");
-    const beforeHash = await sha256(token.refresh_token);
-    const before = await env.Tablics.get("mcp:rt:" + beforeHash, "json");
+  it.each(["Google", "Gemini"])("does not grant Persistent Linking to a dynamically registered client named %s", async (name) => {
+    const c = await register(name), { token } = await tokenFor(c, "https://client.example/callback");
     const response = await post("/oauth/token", { grant_type: "refresh_token", client_id: c.client_id, refresh_token: token.refresh_token });
+    expect(response.status).toBe(200);
+    expect((await response.json()).refresh_token).not.toBe(token.refresh_token);
+  });
+
+  it("allows Persistent Linking only for a server-allowlisted Google/Gemini client ID", async () => {
+    const clientId = "tb_gemini_trusted_test_0000000000000000";
+    const c = { client_id: clientId, client_name: "Google", redirect_uris: ["https://client.example/callback"],
+      grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" };
+    await env.Tablics.put("mcp:client:" + clientId, JSON.stringify(c), { expirationTtl: 86400 });
+    const { token } = await tokenFor(c, "https://client.example/callback");
+    const beforeHash = await sha256(token.refresh_token), before = await env.Tablics.get("mcp:rt:" + beforeHash, "json");
+    const response = await post("/oauth/token", { grant_type: "refresh_token", client_id: clientId, refresh_token: token.refresh_token });
     expect(response.status).toBe(200);
     const next = await response.json();
     expect(next.refresh_token).toBe(token.refresh_token);
     const after = await env.Tablics.get("mcp:rt:" + beforeHash, "json");
     expect(after.exp).toBeGreaterThan(before.exp);
+  });
+
+  it("rejects a trusted Gemini refresh token when its stored owner no longer matches", async () => {
+    const clientId = "tb_gemini_trusted_test_0000000000000000";
+    const c = { client_id: clientId, client_name: "Gemini", redirect_uris: ["https://client.example/callback"],
+      grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" };
+    await env.Tablics.put("mcp:client:" + clientId, JSON.stringify(c), { expirationTtl: 86400 });
+    const { token, flow } = await tokenFor(c, "https://client.example/callback");
+    const account = await env.Tablics.get("account:" + flow.cardHash, "json");
+    await env.Tablics.put("account:" + flow.cardHash, JSON.stringify({ ...account, cardId: "DIFFERENT-OWNER" }));
+    const response = await post("/oauth/token", { grant_type: "refresh_token", client_id: clientId, refresh_token: token.refresh_token });
+    expect(response.status).toBe(400);
   });
 
   it("revokes an issued access token through HTTP", async () => {
