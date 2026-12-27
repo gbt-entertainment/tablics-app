@@ -299,7 +299,7 @@ test("Full OAuth 2.1 + PKCE S256 + MCP tools + per-student isolation + revocatio
   // 6. Modern stateless discovery and header validation
   const discover = await modernCall("server/discover");
   assert.equal(discover.status, 200);
-  assert.deepEqual(discover.body.result.supportedVersions, ["2026-07-28"]);
+  assert.deepEqual(discover.body.result.supportedVersions, ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"]);
   const modernList = await modernCall("tools/list");
   assert.equal(modernList.status, 200);
   assert.equal(modernList.body.result.resultType, "complete");
