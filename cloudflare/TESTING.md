@@ -30,16 +30,17 @@ Use Node.js 22.9+ and npm 11. The dev command uses `wrangler.test.toml` with `--
 
 ## Coverage
 
-- Real HTTP flows through `SELF.fetch`: DCR registration, browser consent/login, Android approval, token exchange, session lookup/status/completion, revoke, and authenticated MCP requests.
+- 27 HTTP test cases through `SELF.fetch`: DCR registration, browser consent/login, Android approval, token exchange, session lookup/status/completion, revoke, and authenticated MCP requests.
+- A regression test imports `OAuthAtomicState` from the actual Worker entrypoint and resolves the same class through `env.OAUTH_ATOMIC_STATE` after an HTTP-created session.
 - Wrong PKCE, client ID, redirect URI, expiry, replay, parallel token exchange, and parallel session approval.
 - Browser CSRF rejection and atomic CSRF rotation after failed credentials.
 - ChatGPT refresh-token rotation and server-allowlisted Google/Gemini Persistent Linking (same refresh token retained, expiry extended, client and account owner checked).
 - Dynamic clients named `Google` and `Gemini` do not receive Persistent Linking.
-- Android link-code success, expiry, replay, owner mismatch, session binding and parallel consumption through HTTP.
+- Android link-code success, expiry, replay, owner mismatch, session binding and parallel consumption through HTTP; code consumption and OAuth approval/code issuance share one SQLite transaction.
 - MCP `initialize` and `tools/list` after OAuth-issued access tokens.
 - SQLite primitive tests independently verify transaction-level code consumption, session claims, client binding, and refresh-token ownership.
 
-The expired-code HTTP test seeds an already-expired synthetic DO record, then exercises the real `/oauth/token` HTTP handler. The token exchange itself is not a direct DO-method test.
+The expired authorization-code and Android link-code HTTP tests seed already-expired synthetic DO records, then exercise the real HTTP handlers. Test setup may seed DO fixtures directly; all behavior under test is exercised through `SELF.fetch`.
 
 ## Production deployment boundary
 
