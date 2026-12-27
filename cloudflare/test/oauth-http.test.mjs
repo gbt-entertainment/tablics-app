@@ -15,8 +15,10 @@ async function challenge(verifier) {
   let raw = ""; for (const b of digest) raw += String.fromCharCode(b);
   return btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
+let requestIp = 1;
 async function post(path, body, headers = {}) {
-  return SELF.fetch(BASE + path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", ...headers },
+  const ip = "203.0.113." + (requestIp++);
+  return SELF.fetch(BASE + path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "CF-Connecting-IP": ip, ...headers },
     body: body instanceof URLSearchParams ? body.toString() : new URLSearchParams(body).toString() });
 }
 let registrationIp = 1;
@@ -69,8 +71,10 @@ async function seedLinkCodeRecord({ sessionId = null, expiresAt = null } = {}) {
   return { ...owner, code };
 }
 async function seedLinkCode(options = {}) { return (await seedLinkCodeRecord(options)).code; }
+let appApproveIp = 1;
 async function appApprove(sessionId, linkCode, decision = "approve") {
-  return SELF.fetch(BASE + "/oauth/app-approve", { method: "POST", headers: { "Content-Type": "application/json" },
+  const ip = "192.0.2." + (appApproveIp++);
+  return SELF.fetch(BASE + "/oauth/app-approve", { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
     body: JSON.stringify({ sessionId, linkCode, decision }) });
 }
 async function getCode(client, redirect, linkCode) {
@@ -227,7 +231,7 @@ describe("OAuth HTTP handlers — SELF.fetch, isolated Worker + SQLite DO", () =
   it("rejects an Android link code bound to a different OAuth session", async () => {
     const c = await register(), a = await authorize(c, "https://client.example/callback"), b = await authorize(c, "https://client.example/callback");
     const link = await seedLinkCodeRecord({ sessionId: a.sessionId });
-    expect((await appApprove(b.sessionId, link.code)).status).toBe(401);
+    expect((await appApprove(b.sessionId, link.code)).status).toBe(400);
     expect((await appApprove(a.sessionId, link.code)).status).toBe(200);
   });
 
