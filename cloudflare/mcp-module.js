@@ -477,6 +477,7 @@ async function handleToken(request, env) {
     const isGeminiPersistent = /^(google|gemini)$/i.test(String(client.client_name || "").trim());
     if (isGeminiPersistent) {
       const at = "tbat_" + randomToken(32), atH = await sha256Hex(at), nextExp = now + REFRESH_TTL;
+      if (rec.ath) await kv.delete("mcp:at:" + rec.ath);
       await kv.put("mcp:at:" + atH, JSON.stringify({ t: "a", client_id: clientId, card_hash: rec.card_hash, card_id: rec.card_id,
         scopes: rec.scopes, exp: now + ACCESS_TTL, rth: rtHash }), { expirationTtl: ACCESS_TTL });
       await kv.put("mcp:rt:" + rtHash, JSON.stringify({ ...rec, exp: nextExp, ath: atH }), { expirationTtl: REFRESH_TTL });
