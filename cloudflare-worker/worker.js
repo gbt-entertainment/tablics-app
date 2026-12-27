@@ -1525,6 +1525,9 @@ async function processMcpMessage(msg, session, kv, protocolVersion = "2025-03-26
   const params = msg.params && typeof msg.params === "object" ? msg.params : {};
 
   if (msg.method === "notifications/initialized" || msg.method === "notifications/cancelled") {
+    if (protocolVersion === "2026-07-28") {
+      return { jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found: " + msg.method } };
+    }
     return null;
   }
   if (msg.method === "server/discover") {
@@ -1613,7 +1616,7 @@ async function processMcpMessage(msg, session, kv, protocolVersion = "2025-03-26
     const requiredScope = uri === "tablics://schedule/week" ? "schedule:read"
       : uri === "tablics://homework/active" ? "homework:read"
       : uri === "tablics://events/upcoming" ? "events:read" : "";
-    if (!requiredScope) return { jsonrpc: "2.0", id, error: { code: -32002, message: "Resource not found" } };
+    if (!requiredScope) return { jsonrpc: "2.0", id, error: { code: protocolVersion === "2026-07-28" ? -32602 : -32002, message: "Resource not found" } };
     if (!hasMcpScope(session, requiredScope)) return { jsonrpc: "2.0", id, error: { code: -32003, message: "Insufficient scope: " + requiredScope } };
     const studentData = await loadStudentContext(session.cardHash, kv);
     let data = null;
@@ -1624,7 +1627,7 @@ async function processMcpMessage(msg, session, kv, protocolVersion = "2025-03-26
     } else if (uri === "tablics://events/upcoming") {
       data = buildSchoolEventsPayload(studentData, { daysAhead: 30, includeControlWorks: true }, new Date());
     } else {
-      return { jsonrpc: "2.0", id, error: { code: -32002, message: "Resource not found" } };
+      return { jsonrpc: "2.0", id, error: { code: protocolVersion === "2026-07-28" ? -32602 : -32002, message: "Resource not found" } };
     }
     return {
       jsonrpc: "2.0",
