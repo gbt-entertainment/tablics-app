@@ -42,7 +42,7 @@ async function hashAndroidPassword(password) {
   return `PBKDF2_SHA256:${hex(salt)}:${hex(new Uint8Array(bits))}`;
 }
 
-async function seedStudent(kv, { cardId, password, firstName, lessons, schoolEvents = [], classId = "" }) {
+async function seedStudent(kv, { cardId, password, firstName, lessons, schoolEvents = [], classId = "", useAndroidSyncKey = false }) {
   const cleanId = cardId.trim().toUpperCase();
   const cardHash = (await sha256Hex(`tablics:${cleanId}`)).slice(0, 32);
   const passwordHash = await hashAndroidPassword(password);
@@ -57,8 +57,9 @@ async function seedStudent(kv, { cardId, password, firstName, lessons, schoolEve
     languageCode: "ru",
     passwordHash,
   }));
-  await kv.put(`state:card_${cardHash}`, JSON.stringify({
-    key: `card_${cardHash}`,
+  const stateKeyHash = useAndroidSyncKey ? cardHash.slice(0, 16) : cardHash;
+  await kv.put(`state:card_${stateKeyHash}`, JSON.stringify({
+    key: `card_${stateKeyHash}`,
     updatedAtMs: Date.now(),
     data: {
       app: "Tablics",
@@ -128,6 +129,7 @@ test("Full OAuth 2.1 + PKCE S256 + MCP tools + per-student isolation + revocatio
     cardId: "AAAA1111",
     password: "SecretPassword1",
     firstName: "Ali",
+    useAndroidSyncKey: true,
     lessons: [
       { subject: "Математика", teacher: "Иванова", classroom: "204", dayOfWeek: todayIso, startTime: "08:30", endTime: "09:15", homework: "№45–48", isHomeworkDone: false, isControlWork: true, controlWorkTopic: "Квадратные уравнения", weekType: 0 },
       { subject: "Физика", teacher: "Петров", classroom: "301", dayOfWeek: tomorrowIso, startTime: "09:25", endTime: "10:10", homework: "Параграф 12", isHomeworkDone: false, weekType: 0 },
@@ -155,6 +157,14 @@ test("Full OAuth 2.1 + PKCE S256 + MCP tools + per-student isolation + revocatio
   assert.equal(regRes.status, 201);
   const client = await regRes.json();
   assert.ok(client.client_id.startsWith("tab_cli_"));
+
+  // Unknown scopes must not silently expand to every permission.
+  const badScopeReg = await callWorker(kv, "/oauth/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ redirect_uris: ["https://chatgpt.com/connector_platform_oauth_redirect"], scope: "admin:write" }),
+  });
+  assert.equal(badScopeReg.status, 400);
 
   // Reject javascript: redirect URI
   const badReg = await callWorker(kv, "/oauth/register", {
@@ -273,6 +283,9 @@ test("Full OAuth 2.1 + PKCE S256 + MCP tools + per-student isolation + revocatio
   assert.equal(list.result.tools.length, 7);
 
   // 7. Homework fuzzy matching ("математике" -> "Математика"), strictly Ali's data (no Leyla's "История"!)
+  const profileWithoutScope = await mcpCall("tools/call", { name: "get_student_profile", arguments: {} });
+  assert.equal(profileWithoutScope.error.code, -32003, "Profile data must require profile:read");
+
   const hwAll = await mcpCall("tools/call", { name: "get_homework", arguments: {} });
   assert.equal(hwAll.result.structuredContent.totalCount, 2);
   const hwAllText = JSON.stringify(hwAll.result);
