@@ -1,7 +1,7 @@
 // Tablics MCP (Streamable HTTP) & OAuth 2.1 module v1.2.0
 // Adds: one-time CSRF protection, debug+release assetlinks.json support,
 // and /api/mcp/link-code, /api/mcp/tokens, /api/mcp/tokens/revoke.
-// Strictly uses mcp:* keys in env.Tablics KV and never modifies existing Tablics records.
+// OAuth sessions and authorization codes use SQLite DO; clients and tokens remain in env.Tablics KV.
 
 const APP_NAME = "Tablics";
 const APP_VERSION = "1.2.0";
