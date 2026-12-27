@@ -34,3 +34,16 @@ This variable is optional. Production configuration must be reviewed separately 
 - `profile:read`: student-profile tool.
 
 Unknown scopes are rejected. Tool and resource handlers check the token's granted scope before loading student data.
+
+## Why MCP write tools are not enabled yet
+
+The existing Android sync endpoint uses unauthenticated `POST /` requests to write arbitrary sanitized KV keys. Its save operation is last-write-wins and does not provide an atomic revision check or compare-and-swap. MCP write tools must not reuse this endpoint: a bearer token must not become a way to overwrite arbitrary KV keys, and concurrent Android/MCP edits must not silently replace one another.
+
+Before adding `schedule:write`, `homework:write`, or delete tools, the backend needs a dedicated authenticated mutation API with:
+- the student identity derived only from the verified MCP token;
+- per-student authorization and validation of every lesson/event field;
+- revision-aware conflict detection or an atomic per-student persistence layer;
+- explicit confirmation for destructive operations;
+- a synchronization path that lets the Android app receive the resulting changes.
+
+Until that exists, the MCP server exposes read-only tools only.
