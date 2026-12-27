@@ -32,6 +32,13 @@ export class OAuthAtomicState extends DurableObject {
         consumed_at INTEGER,
         completion_url TEXT
       );
+      CREATE TABLE IF NOT EXISTS refresh_tokens (
+        token_hash TEXT PRIMARY KEY,
+        client_id TEXT NOT NULL,
+        card_hash TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        payload_json TEXT NOT NULL
+      );
     `);
   }
 
@@ -81,6 +88,34 @@ export class OAuthAtomicState extends DurableObject {
       .exec("SELECT client_id, expires_at, consumed_at FROM authorization_codes WHERE code_hash = ?", codeHash)
       .toArray()[0];
     return row || null;
+  }
+
+  async storeRefreshToken(tokenHash, clientId, cardHash, expiresAt, payload = {}) {
+    const result = this.ctx.storage.sql.exec(
+      `INSERT INTO refresh_tokens (token_hash, client_id, card_hash, expires_at, payload_json)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(token_hash) DO NOTHING`,
+      tokenHash, clientId, cardHash, expiresAt, JSON.stringify(payload),
+    );
+    return result.rowsWritten === 1;
+  }
+
+  async extendPersistentRefreshToken(tokenHash, clientId, cardHash, now, nextExpiresAt) {
+    return this.ctx.storage.transactionSync(() => {
+      const changed = this.ctx.storage.sql.exec(
+        `UPDATE refresh_tokens SET expires_at = ?
+         WHERE token_hash = ? AND client_id = ? AND card_hash = ? AND expires_at >= ?`,
+        nextExpiresAt, tokenHash, clientId, cardHash, now,
+      );
+      return changed.rowsWritten === 1;
+    });
+  }
+
+  async getRefreshTokenState(tokenHash) {
+    const row = this.ctx.storage.sql
+      .exec("SELECT token_hash, client_id, card_hash, expires_at, payload_json FROM refresh_tokens WHERE token_hash = ?", tokenHash)
+      .toArray()[0];
+    return row ? { ...row, payload: JSON.parse(row.payload_json) } : null;
   }
 
   async createSession(sessionId, csrfToken, expiresAt, payload) {
