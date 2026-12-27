@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">Tablics</string>
+    <string name="widget_title">Tablics Schedule</string>
+    <string name="widget_today">Today</string>
+    <string name="widget_zero_lessons">0 cls</string>
+    <string name="widget_next_lesson">Next lesson:</string>
+    <string name="widget_no_lessons">No classes today 🎉</string>
+    <string name="widget_tap_to_open">Tap to open Tablics</string>
+    <string name="widget_bubbles_2x1_title">Tablics Bubbles 2×1</string>
+    <string name="widget_bubbles_break">Break</string>
+    <string name="widget_bubbles_rest">Relax</string>
+</resources>

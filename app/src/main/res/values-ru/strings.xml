@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Tablics</string>
+    <string name="widget_title">Tablics Расписание</string>
+    <string name="widget_today">Сегодня</string>
+    <string name="widget_zero_lessons">0 ур.</string>
+    <string name="widget_next_lesson">Ближайший урок:</string>
+    <string name="widget_no_lessons">На сегодня занятий нет 🎉</string>
+    <string name="widget_tap_to_open">Нажмите, чтобы открыть Tablics</string>
+</resources>

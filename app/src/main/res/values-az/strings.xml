@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Tablics</string>
+    <string name="widget_title">Tablics Cədvəl</string>
+    <string name="widget_today">Bu gün</string>
+    <string name="widget_zero_lessons">0 dərs</string>
+    <string name="widget_next_lesson">Növbəti dərs:</string>
+    <string name="widget_no_lessons">Bu gün dərs yoxdur 🎉</string>
+    <string name="widget_tap_to_open">Tablics-i açmaq üçün toxunun</string>
+</resources>

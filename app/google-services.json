@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "297261825834",
+    "project_id": "gen-lang-client-0758331101",
+    "storage_bucket": "gen-lang-client-0758331101.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:297261825834:android:2c8e3e3b89205c49b22853",
+        "android_client_info": {
+          "package_name": "com.gbtent.tablics"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "297261825834-ukuhr8onsvuvhlju5ik91vlhl9t6089o.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDRoamfB-INsryfgBXkUeipGUzE2hreG50"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "297261825834-ukuhr8onsvuvhlju5ik91vlhl9t6089o.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,0 +1,589 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSixDigitCode(code) {
+      return code is string && code.matches('^[0-9]{6}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isClassMember(classId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/classes/$(classId)/members/$(request.auth.uid));
+    }
+
+    function isClassOwner(classId) {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/classes/$(classId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+             (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100)) &&
+             (!('schoolShift' in data) || (data.schoolShift is string && (data.schoolShift == 'FIRST_SHIFT' || data.schoolShift == 'SECOND_SHIFT'))) &&
+             (!('bellOffsetMinutes' in data) || (data.bellOffsetMinutes is int && data.bellOffsetMinutes >= -15 && data.bellOffsetMinutes <= 15)) &&
+             (!('themeMode' in data) || (data.themeMode is string && data.themeMode.size() <= 30)) &&
+             (!('language' in data) || (data.language is string && data.language.size() <= 10)) &&
+             (!('activeClassId' in data) || (data.activeClassId is string && data.activeClassId.size() <= 128)) &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidLesson(data) {
+      return data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             data.dayOfWeek is int && data.dayOfWeek >= 1 && data.dayOfWeek <= 7 &&
+             data.lessonNumber is int && data.lessonNumber >= 1 && data.lessonNumber <= 20 &&
+             data.subjectName is string && data.subjectName.size() > 0 && data.subjectName.size() <= 100 &&
+             data.startTime is string && data.startTime.size() >= 4 && data.startTime.size() <= 10 &&
+             data.endTime is string && data.endTime.size() >= 4 && data.endTime.size() <= 10 &&
+             (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+             (!('teacherName' in data) || (data.teacherName is string && data.teacherName.size() <= 100)) &&
+             (!('roomNumber' in data) || (data.roomNumber is string && data.roomNumber.size() <= 50)) &&
+             (!('colorHex' in data) || (data.colorHex is string && data.colorHex.size() <= 16)) &&
+             (!('isCompleted' in data) || data.isCompleted is bool) &&
+             (!('homework' in data) || (data.homework is string && data.homework.size() <= 5000)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 5000)) &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidBackup(data) {
+      return data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             data.payload is string && data.payload.size() > 0 && data.payload.size() <= 500000 &&
+             (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+             (!('name' in data) || (data.name is string && data.name.size() <= 100)) &&
+             (!('lessonCount' in data) || (data.lessonCount is int && data.lessonCount >= 0)) &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidClassCode(data, code) {
+      return data.code is string && data.code == code && isValidSixDigitCode(code) &&
+             data.classId is string && isValidId(data.classId) &&
+             data.className is string && data.className.size() > 0 && data.className.size() <= 80 &&
+             data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidClassroom(data) {
+      return data.name is string && data.name.size() > 0 && data.name.size() <= 80 &&
+             isValidSixDigitCode(data.inviteCode) &&
+             data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128 &&
+             data.ownerName is string && data.ownerName.size() > 0 && data.ownerName.size() <= 100 &&
+             data.memberCount is int && data.memberCount >= 0 && data.memberCount <= 500 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidClassMember(data) {
+      return data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 100 &&
+             data.isOwner is bool &&
+             (!('roleLabel' in data) || (data.roleLabel is string && data.roleLabel.size() <= 40)) &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidClassMessage(data) {
+      return data.authorId is string && data.authorId.size() > 0 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() > 0 && data.authorName.size() <= 100 &&
+             data.text is string && data.text.size() > 0 && data.text.size() <= 2000 &&
+             (!('authorIsOwner' in data) || data.authorIsOwner is bool) &&
+             (!('replyToId' in data) || (data.replyToId is string && data.replyToId.size() <= 128)) &&
+             (!('replyToAuthor' in data) || (data.replyToAuthor is string && data.replyToAuthor.size() <= 100)) &&
+             (!('replyToPreview' in data) || (data.replyToPreview is string && data.replyToPreview.size() <= 200)) &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidIdeaStatus(status) {
+      return status is string && (status == 'PROPOSED' || status == 'IN_PROGRESS' || status == 'DONE' || status == 'DECLINED');
+    }
+
+    function isValidClassIdea(data) {
+      return data.authorId is string && data.authorId.size() > 0 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() > 0 && data.authorName.size() <= 100 &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 120 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 1000)) &&
+             isValidIdeaStatus(data.status) &&
+             data.votesCount is int && data.votesCount >= 0 && data.votesCount <= 10000 &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidClassMeme(data) {
+      return data.authorId is string && data.authorId.size() > 0 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() > 0 && data.authorName.size() <= 100 &&
+             (!('authorRole' in data) || (data.authorRole is string && data.authorRole.size() <= 40)) &&
+             (!('caption' in data) || (data.caption is string && data.caption.size() <= 500)) &&
+             (!('imageBase64' in data) || (data.imageBase64 is string && data.imageBase64.size() <= 350000)) &&
+             (('caption' in data && data.caption is string && data.caption.size() > 0) ||
+              ('imageBase64' in data && data.imageBase64 is string && data.imageBase64.size() > 0)) &&
+             data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 100000 &&
+             data.commentsCount is int && data.commentsCount >= 0 && data.commentsCount <= 100000 &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidCallRoom(data) {
+      return data.title is string && data.title.size() > 0 && data.title.size() <= 60 &&
+             data.createdBy is string && data.createdBy.size() > 0 && data.createdBy.size() <= 128 &&
+             data.isVideoEnabled is bool &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidCallParticipant(data) {
+      return data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 100 &&
+             data.micOn is bool &&
+             data.cameraOn is bool &&
+             data.deafened is bool &&
+             data.speaking is bool &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidCallSignal(data) {
+      return data.fromUid is string && data.fromUid.size() > 0 && data.fromUid.size() <= 128 &&
+             data.toUid is string && data.toUid.size() > 0 && data.toUid.size() <= 128 &&
+             data.fromUid != data.toUid &&
+             data.type is string && (data.type == 'offer' || data.type == 'answer' || data.type == 'ice') &&
+             data.payload is string && data.payload.size() > 0 && data.payload.size() <= 32000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'schoolShift', 'bellOffsetMinutes', 'themeMode', 'language', 'activeClassId', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'schoolShift', 'bellOffsetMinutes', 'themeMode', 'language', 'activeClassId', 'updatedAt']);
+
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+
+      match /lessons/{lessonId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         request.auth.uid == userId &&
+                         isValidId(lessonId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'dayOfWeek', 'lessonNumber', 'subjectName', 'startTime', 'endTime', 'createdAt']) &&
+                         incoming().keys().hasOnly(['id', 'userId', 'dayOfWeek', 'lessonNumber', 'subjectName', 'teacherName', 'roomNumber', 'startTime', 'endTime', 'colorHex', 'isCompleted', 'homework', 'notes', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         isValidLesson(incoming());
+
+        allow update: if isSignedIn() &&
+                         request.auth.uid == userId &&
+                         isValidId(lessonId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidLesson(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['dayOfWeek', 'lessonNumber', 'subjectName', 'teacherName', 'roomNumber', 'startTime', 'endTime', 'colorHex', 'isCompleted', 'homework', 'notes', 'updatedAt']);
+
+        allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(lessonId);
+      }
+
+      match /backups/{backupId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         request.auth.uid == userId &&
+                         isValidId(backupId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'payload', 'createdAt']) &&
+                         incoming().keys().hasOnly(['id', 'userId', 'name', 'payload', 'lessonCount', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         isValidBackup(incoming());
+
+        allow update: if isSignedIn() &&
+                         request.auth.uid == userId &&
+                         isValidId(backupId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidBackup(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'payload', 'lessonCount', 'updatedAt']);
+
+        allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(backupId);
+      }
+    }
+
+    // Point-lookup directory for 6-digit invite codes (list explicitly disabled)
+    match /classCodes/{code} {
+      allow get: if isSignedIn() && isValidSixDigitCode(code);
+
+      allow create: if isSignedIn() &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['code', 'classId', 'className', 'ownerId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['code', 'classId', 'className', 'ownerId', 'createdAt']) &&
+                       isValidClassCode(incoming(), code) &&
+                       existsAfter(/databases/$(database)/documents/classes/$(incoming().classId));
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() && existing().ownerId == request.auth.uid;
+    }
+
+    // Classes & Subcollections
+    match /classes/{classId} {
+      allow get: if isSignedIn() && (isClassMember(classId) || existing().ownerId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(classId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().memberCount == 1 &&
+                       incoming().keys().hasAll(['name', 'inviteCode', 'ownerId', 'ownerName', 'memberCount', 'createdAt']) &&
+                       incoming().keys().hasOnly(['name', 'description', 'inviteCode', 'ownerId', 'ownerName', 'memberCount', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       isValidClassroom(incoming()) &&
+                       existsAfter(/databases/$(database)/documents/classes/$(classId)/members/$(request.auth.uid));
+
+      allow update: if isSignedIn() &&
+                       isValidId(classId) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().inviteCode == existing().inviteCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidClassroom(incoming()) &&
+                       (
+                         (
+                           existing().ownerId == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'updatedAt'])
+                         ) ||
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'updatedAt']) &&
+                           incoming().memberCount == existing().memberCount + 1 &&
+                           !isClassMember(classId) &&
+                           existsAfter(/databases/$(database)/documents/classes/$(classId)/members/$(request.auth.uid))
+                         ) ||
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'updatedAt']) &&
+                           incoming().memberCount == existing().memberCount - 1 &&
+                           incoming().memberCount >= 0 &&
+                           isClassMember(classId)
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(classId) && existing().ownerId == request.auth.uid;
+
+      match /members/{memberUid} {
+        allow get: if isSignedIn() && (request.auth.uid == memberUid || isClassMember(classId));
+        allow list: if isSignedIn() && isClassMember(classId);
+
+        allow create: if isSignedIn() &&
+                         request.auth.uid == memberUid &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'displayName', 'isOwner', 'joinedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'displayName', 'roleLabel', 'isOwner', 'joinedAt', 'updatedAt']) &&
+                         incoming().joinedAt is timestamp &&
+                         incoming().joinedAt <= request.time &&
+                         isValidClassMember(incoming()) &&
+                         incoming().isOwner == (getAfter(/databases/$(database)/documents/classes/$(classId)).data.ownerId == request.auth.uid);
+
+        allow update: if isSignedIn() &&
+                         request.auth.uid == memberUid &&
+                         isClassMember(classId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().isOwner == existing().isOwner &&
+                         incoming().joinedAt == existing().joinedAt &&
+                         isValidClassMember(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'roleLabel', 'updatedAt']);
+
+        allow delete: if isSignedIn() && (request.auth.uid == memberUid || isClassOwner(classId));
+      }
+
+      match /messages/{messageId} {
+        allow get, list: if isSignedIn() && isClassMember(classId);
+
+        allow create: if isSignedIn() &&
+                         isClassMember(classId) &&
+                         isValidId(messageId) &&
+                         incoming().authorId == request.auth.uid &&
+                         incoming().keys().hasAll(['authorId', 'authorName', 'text', 'createdAt']) &&
+                         incoming().keys().hasOnly(['authorId', 'authorName', 'authorIsOwner', 'text', 'replyToId', 'replyToAuthor', 'replyToPreview', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         isValidClassMessage(incoming());
+
+        allow update: if isSignedIn() &&
+                         isClassMember(classId) &&
+                         isValidId(messageId) &&
+                         existing().authorId == request.auth.uid &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidClassMessage(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt']);
+
+        allow delete: if isSignedIn() &&
+                         isClassMember(classId) &&
+                         isValidId(messageId) &&
+                         (existing().authorId == request.auth.uid || isClassOwner(classId));
+      }
+
+      match /ideas/{ideaId} {
+        allow get, list: if isSignedIn() && isClassMember(classId);
+
+        allow create: if isSignedIn() &&
+                         isClassMember(classId) &&
+                         isValidId(ideaId) &&
+                         incoming().authorId == request.auth.uid &&
+                         incoming().status == 'PROPOSED' &&
+                         incoming().votesCount == 0 &&
+                         incoming().keys().hasAll(['authorId', 'authorName', 'title', 'status', 'votesCount', 'createdAt']) &&
+                         incoming().keys().hasOnly(['authorId', 'authorName', 'title', 'description', 'status', 'votesCount', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         isValidClassIdea(incoming());
+
+        allow update: if isSignedIn() &&
+                         isClassMember(classId) &&
+                         isValidId(ideaId) &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidClassIdea(incoming()) &&
+                         (
+                           (
+                             isClassOwner(classId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                           ) ||
+                           (
+                             existing().authorId == request.auth.uid &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'updatedAt'])
+                           ) ||
+                           (
+                             incoming().diff(existing()).affectedKeys().hasOnly(['votesCount', 'updatedAt']) &&
+                             (
+                               (
+                                 incoming().votesCount == existing().votesCount + 1 &&
+                                 !exists(/databases/$(database)/documents/classes/$(classId)/ideas/$(ideaId)/votes/$(request.auth.uid)) &&
+                                 existsAfter(/databases/$(database)/documents/classes/$(classId)/ideas/$(ideaId)/votes/$(request.auth.uid))
+                               ) ||
+                               (
+                                 incoming().votesCount == existing().votesCount - 1 &&
+                                 incoming().votesCount >= 0 &&
+                                 exists(/databases/$(database)/documents/classes/$(classId)/ideas/$(ideaId)/votes/$(request.auth.uid)) &&
+                                 !existsAfter(/databases/$(database)/documents/classes/$(classId)/ideas/$(ideaId)/votes/$(request.auth.uid))
+                               )
+                             )
+                           )
+                         );
+
+        allow delete: if isSignedIn() &&
+                         isClassMember(classId) &&
+                         isValidId(ideaId) &&
+                         (existing().authorId == request.auth.uid || isClassOwner(classId));
+
+        match /votes/{voterUid} {
+          allow get, list: if isSignedIn() && isClassMember(classId);
+
+          allow create: if isSignedIn() &&
+                           isClassMember(classId) &&
+                           request.auth.uid == voterUid &&
+                           incoming().userId == request.auth.uid &&
+                           incoming().keys().hasAll(['userId', 'createdAt']) &&
+                           incoming().keys().hasOnly(['userId', 'createdAt']) &&
+                           incoming().createdAt is timestamp &&
+                           incoming().createdAt <= request.time;
+
+          allow update: if false;
+
+          allow delete: if isSignedIn() && isClassMember(classId) && request.auth.uid == voterUid;
+        }
+      }
+
+      match /memes/{memeId} {
+        allow get, list: if isSignedIn() && isClassMember(classId);
+
+        allow create: if isSignedIn() &&
+                         isClassMember(classId) &&
+                         isValidId(memeId) &&
+                         incoming().authorId == request.auth.uid &&
+                         incoming().likesCount == 0 &&
+                         incoming().commentsCount == 0 &&
+                         incoming().keys().hasAll(['authorId', 'authorName', 'likesCount', 'commentsCount', 'createdAt']) &&
+                         incoming().keys().hasOnly(['authorId', 'authorName', 'authorRole', 'caption', 'imageBase64', 'likesCount', 'commentsCount', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         isValidClassMeme(incoming());
+
+        allow update: if isSignedIn() &&
+                         isClassMember(classId) &&
+                         isValidId(memeId) &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidClassMeme(incoming()) &&
+                         (
+                           (
+                             incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']) &&
+                             (
+                               (
+                                 incoming().likesCount == existing().likesCount + 1 &&
+                                 !exists(/databases/$(database)/documents/classes/$(classId)/memes/$(memeId)/likes/$(request.auth.uid)) &&
+                                 existsAfter(/databases/$(database)/documents/classes/$(classId)/memes/$(memeId)/likes/$(request.auth.uid))
+                               ) ||
+                               (
+                                 incoming().likesCount == existing().likesCount - 1 &&
+                                 incoming().likesCount >= 0 &&
+                                 exists(/databases/$(database)/documents/classes/$(classId)/memes/$(memeId)/likes/$(request.auth.uid)) &&
+                                 !existsAfter(/databases/$(database)/documents/classes/$(classId)/memes/$(memeId)/likes/$(request.auth.uid))
+                               )
+                             )
+                           ) ||
+                           (
+                             incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt']) &&
+                             (
+                               incoming().commentsCount == existing().commentsCount + 1 ||
+                               (incoming().commentsCount == existing().commentsCount - 1 && incoming().commentsCount >= 0)
+                             )
+                           )
+                         );
+
+        allow delete: if isSignedIn() &&
+                         isClassMember(classId) &&
+                         isValidId(memeId) &&
+                         (existing().authorId == request.auth.uid || isClassOwner(classId));
+
+        match /likes/{likerUid} {
+          allow get, list: if isSignedIn() && isClassMember(classId);
+
+          allow create: if isSignedIn() &&
+                           isClassMember(classId) &&
+                           request.auth.uid == likerUid &&
+                           incoming().userId == request.auth.uid &&
+                           incoming().keys().hasAll(['userId', 'createdAt']) &&
+                           incoming().keys().hasOnly(['userId', 'createdAt']) &&
+                           incoming().createdAt is timestamp &&
+                           incoming().createdAt <= request.time;
+
+          allow update: if false;
+
+          allow delete: if isSignedIn() && isClassMember(classId) && request.auth.uid == likerUid;
+        }
+
+        match /comments/{commentId} {
+          allow get, list: if isSignedIn() && isClassMember(classId);
+
+          allow create: if isSignedIn() &&
+                           isClassMember(classId) &&
+                           isValidId(commentId) &&
+                           incoming().authorId == request.auth.uid &&
+                           incoming().authorName is string && incoming().authorName.size() > 0 && incoming().authorName.size() <= 100 &&
+                           incoming().text is string && incoming().text.size() > 0 && incoming().text.size() <= 500 &&
+                           incoming().keys().hasAll(['authorId', 'authorName', 'text', 'createdAt']) &&
+                           incoming().keys().hasOnly(['authorId', 'authorName', 'text', 'createdAt']) &&
+                           incoming().createdAt is timestamp &&
+                           incoming().createdAt <= request.time;
+
+          allow update: if false;
+
+          allow delete: if isSignedIn() &&
+                           isClassMember(classId) &&
+                           isValidId(commentId) &&
+                           (existing().authorId == request.auth.uid || isClassOwner(classId));
+        }
+      }
+
+      match /callRooms/{roomId} {
+        allow get, list: if isSignedIn() && isClassMember(classId);
+
+        allow create: if isSignedIn() &&
+                         isClassMember(classId) &&
+                         isValidId(roomId) &&
+                         incoming().createdBy == request.auth.uid &&
+                         incoming().keys().hasAll(['title', 'createdBy', 'isVideoEnabled', 'createdAt']) &&
+                         incoming().keys().hasOnly(['title', 'createdBy', 'isVideoEnabled', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         isValidCallRoom(incoming());
+
+        allow update: if isSignedIn() &&
+                         isClassMember(classId) &&
+                         isValidId(roomId) &&
+                         (existing().createdBy == request.auth.uid || isClassOwner(classId)) &&
+                         incoming().createdBy == existing().createdBy &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidCallRoom(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'isVideoEnabled', 'updatedAt']);
+
+        allow delete: if isSignedIn() &&
+                         isClassMember(classId) &&
+                         isValidId(roomId) &&
+                         (existing().createdBy == request.auth.uid || isClassOwner(classId));
+
+        match /participants/{participantUid} {
+          allow get, list: if isSignedIn() && isClassMember(classId);
+
+          allow create: if isSignedIn() &&
+                           isClassMember(classId) &&
+                           request.auth.uid == participantUid &&
+                           incoming().userId == request.auth.uid &&
+                           incoming().keys().hasAll(['userId', 'displayName', 'micOn', 'cameraOn', 'deafened', 'speaking', 'joinedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'displayName', 'micOn', 'cameraOn', 'deafened', 'speaking', 'joinedAt', 'updatedAt']) &&
+                           incoming().joinedAt is timestamp &&
+                           incoming().joinedAt <= request.time &&
+                           isValidCallParticipant(incoming());
+
+          allow update: if isSignedIn() &&
+                           isClassMember(classId) &&
+                           request.auth.uid == participantUid &&
+                           incoming().userId == existing().userId &&
+                           incoming().joinedAt == existing().joinedAt &&
+                           isValidCallParticipant(incoming()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'micOn', 'cameraOn', 'deafened', 'speaking', 'updatedAt']);
+
+          allow delete: if isSignedIn() &&
+                           isClassMember(classId) &&
+                           (request.auth.uid == participantUid || isClassOwner(classId));
+        }
+
+        match /signals/{signalId} {
+          allow get, list: if isSignedIn() &&
+                              isClassMember(classId) &&
+                              (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+
+          allow create: if isSignedIn() &&
+                           isClassMember(classId) &&
+                           isValidId(signalId) &&
+                           incoming().fromUid == request.auth.uid &&
+                           incoming().keys().hasAll(['fromUid', 'toUid', 'type', 'payload', 'createdAt']) &&
+                           incoming().keys().hasOnly(['fromUid', 'toUid', 'type', 'payload', 'createdAt']) &&
+                           isValidCallSignal(incoming());
+
+          allow update: if false;
+
+          allow delete: if isSignedIn() &&
+                           isClassMember(classId) &&
+                           isValidId(signalId) &&
+                           (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid);
+        }
+      }
+    }
+  }
+}

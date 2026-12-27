@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Base colors -->
+    <color name="purple_200">#FFBB86FC</color>
+    <color name="purple_500">#FF6200EE</color>
+    <color name="purple_700">#FF3700B3</color>
+    <color name="teal_200">#FF03DAC5</color>
+    <color name="teal_700">#FF018786</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+
+    <!-- Material 3 Expressive Widget (Light Theme) -->
+    <color name="widget_background">#F1F5F9</color>
+    <color name="widget_stroke">#CBD5E1</color>
+    <color name="widget_card_bg">#FFFFFF</color>
+    <color name="widget_card_stroke">#E2E8F0</color>
+    <color name="widget_chip_bg">#EEF2FF</color>
+    <color name="widget_chip_text">#4338CA</color>
+    <color name="widget_app_name">#4F46E5</color>
+    <color name="widget_day_text">#0F172A</color>
+    <color name="widget_status_label">#6366F1</color>
+    <color name="widget_status_bg">#F5F3FF</color>
+    <color name="widget_subject">#0F172A</color>
+    <color name="widget_time_pill_bg">#E0F2FE</color>
+    <color name="widget_time_text">#0284C7</color>
+    <color name="widget_cabinet">#475569</color>
+    <color name="widget_teacher">#64748B</color>
+    <color name="widget_tap_hint">#4F46E5</color>
+</resources>

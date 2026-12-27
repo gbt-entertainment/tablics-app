@@ -1,0 +1,10 @@
+{
+  "name": "Tablics",
+  "description": "Расписание уроков с адаптивным интерфейсом для планшетов, виджетом для рабочего стола, уведомлениями и темами оформления Material 3 Expressive.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

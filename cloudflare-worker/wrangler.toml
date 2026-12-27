@@ -1,0 +1,12 @@
+name = "tablics"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[ai]
+binding = "AI"
+
+# KV Namespace binding variable name must match env.Tablics in worker.js.
+# Replace the placeholder id below with your KV Namespace ID if deploying via wrangler.
+[[kv_namespaces]]
+binding = "Tablics"
+id = "REPLACE_WITH_TABLICS_KV_NAMESPACE_ID"

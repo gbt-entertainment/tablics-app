@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.gbtent.tablics",
+      "sha256_cert_fingerprints": [
+        "E4:3B:26:D3:4E:83:29:E3:FA:55:3A:C5:DB:09:96:7E:5A:77:14:D6:37:A9:9A:C5:C5:76:BF:1C:BD:E7:43:5A"
+      ]
+    }
+  }
+]

@@ -1,0 +1,296 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User profile, school timetable preferences, and single active class reference",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated user identifier" },
+        "email": { "type": "string", "description": "Google account email" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "schoolShift": { "type": "string", "description": "FIRST_SHIFT or SECOND_SHIFT" },
+        "bellOffsetMinutes": { "type": "integer", "description": "Offset in minutes for bell schedule from -15 to +15" },
+        "themeMode": { "type": "string", "description": "App theme mode" },
+        "language": { "type": "string", "description": "App language code" },
+        "activeClassId": { "type": "string", "description": "Single active class ID or empty string when not in a class" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp via serverTimestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp via serverTimestamp" }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "Lesson": {
+      "title": "Lesson",
+      "description": "A scheduled school lesson or class in the timetable",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Lesson document ID" },
+        "userId": { "type": "string", "description": "Owner user ID" },
+        "dayOfWeek": { "type": "integer", "description": "Day of week 1 to 7" },
+        "lessonNumber": { "type": "integer", "description": "Lesson number in the schedule" },
+        "subjectName": { "type": "string", "description": "Name of the subject" },
+        "teacherName": { "type": "string", "description": "Teacher name" },
+        "roomNumber": { "type": "string", "description": "Classroom or cabinet number" },
+        "startTime": { "type": "string", "description": "Start time HH:mm" },
+        "endTime": { "type": "string", "description": "End time HH:mm" },
+        "colorHex": { "type": "string", "description": "Hex color code for UI" },
+        "isCompleted": { "type": "boolean", "description": "Whether lesson is marked done" },
+        "homework": { "type": "string", "description": "Homework text assignment" },
+        "notes": { "type": "string", "description": "Optional notes for lesson" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp via serverTimestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp via serverTimestamp" }
+      },
+      "required": ["userId", "dayOfWeek", "lessonNumber", "subjectName", "startTime", "endTime", "createdAt"]
+    },
+    "ScheduleBackup": {
+      "title": "ScheduleBackup",
+      "description": "Cloud backup snapshot of timetable data",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Backup document ID" },
+        "userId": { "type": "string", "description": "Owner user ID" },
+        "name": { "type": "string", "description": "Backup title or label" },
+        "payload": { "type": "string", "description": "JSON payload of lessons and settings" },
+        "lessonCount": { "type": "integer", "description": "Total number of lessons backed up" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp via serverTimestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp via serverTimestamp" }
+      },
+      "required": ["userId", "payload", "createdAt"]
+    },
+    "ClassCode": {
+      "title": "ClassCode",
+      "description": "6-digit numeric invite code lookup mapping to a class document",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "description": "6-digit invite code matching document ID" },
+        "classId": { "type": "string", "description": "Target class document ID" },
+        "className": { "type": "string", "description": "Class title" },
+        "ownerId": { "type": "string", "description": "UID of the user who created the class" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp via serverTimestamp" }
+      },
+      "required": ["code", "classId", "className", "ownerId", "createdAt"]
+    },
+    "Classroom": {
+      "title": "Classroom",
+      "description": "Shared server-backed school class room with 6-digit invite code",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Class document ID" },
+        "name": { "type": "string", "description": "Class display name" },
+        "description": { "type": "string", "description": "Optional class description" },
+        "inviteCode": { "type": "string", "description": "Unique 6-digit invite code" },
+        "ownerId": { "type": "string", "description": "Creator UID" },
+        "ownerName": { "type": "string", "description": "Creator display name" },
+        "memberCount": { "type": "integer", "description": "Current number of members" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp via serverTimestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp via serverTimestamp" }
+      },
+      "required": ["name", "inviteCode", "ownerId", "ownerName", "memberCount", "createdAt"]
+    },
+    "ClassMember": {
+      "title": "ClassMember",
+      "description": "Member entry inside a class",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Member UID matching document ID" },
+        "displayName": { "type": "string", "description": "Member display name" },
+        "roleLabel": { "type": "string", "description": "STUDENT or TEACHER role label" },
+        "isOwner": { "type": "boolean", "description": "Whether member owns the class" },
+        "joinedAt": { "type": "string", "format": "date-time", "description": "Join timestamp via serverTimestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp via serverTimestamp" }
+      },
+      "required": ["userId", "displayName", "isOwner", "joinedAt"]
+    },
+    "ClassMessage": {
+      "title": "ClassMessage",
+      "description": "Real-time chat message in a class",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Message document ID" },
+        "authorId": { "type": "string", "description": "Sender UID" },
+        "authorName": { "type": "string", "description": "Sender display name" },
+        "authorIsOwner": { "type": "boolean", "description": "Whether sender is class creator" },
+        "text": { "type": "string", "description": "Message body" },
+        "replyToId": { "type": "string", "description": "Optional replied message ID" },
+        "replyToAuthor": { "type": "string", "description": "Optional replied author name" },
+        "replyToPreview": { "type": "string", "description": "Optional replied snippet" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp via serverTimestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp via serverTimestamp" }
+      },
+      "required": ["authorId", "authorName", "text", "createdAt"]
+    },
+    "ClassIdea": {
+      "title": "ClassIdea",
+      "description": "Class suggestion/idea with voting count and lifecycle status",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Idea document ID" },
+        "authorId": { "type": "string", "description": "Author UID" },
+        "authorName": { "type": "string", "description": "Author display name" },
+        "title": { "type": "string", "description": "Short idea title" },
+        "description": { "type": "string", "description": "Detailed description" },
+        "status": { "type": "string", "enum": ["PROPOSED", "IN_PROGRESS", "DONE", "DECLINED"], "description": "Workflow status" },
+        "votesCount": { "type": "integer", "description": "Total upvote count" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp via serverTimestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp via serverTimestamp" }
+      },
+      "required": ["authorId", "authorName", "title", "status", "votesCount", "createdAt"]
+    },
+    "ClassIdeaVote": {
+      "title": "ClassIdeaVote",
+      "description": "Single vote record keyed by voter UID",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Voter UID matching document ID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Vote timestamp via serverTimestamp" }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "ClassMeme": {
+      "title": "ClassMeme",
+      "description": "Memogram microblog post with text and compressed image payload",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Meme document ID" },
+        "authorId": { "type": "string", "description": "Author UID" },
+        "authorName": { "type": "string", "description": "Author display name" },
+        "authorRole": { "type": "string", "description": "Author role label" },
+        "caption": { "type": "string", "description": "Post text caption" },
+        "imageBase64": { "type": "string", "description": "Compressed JPEG base64 image string" },
+        "likesCount": { "type": "integer", "description": "Total likes count" },
+        "commentsCount": { "type": "integer", "description": "Total comments count" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp via serverTimestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp via serverTimestamp" }
+      },
+      "required": ["authorId", "authorName", "likesCount", "commentsCount", "createdAt"]
+    },
+    "ClassMemeLike": {
+      "title": "ClassMemeLike",
+      "description": "Like record keyed by user UID",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Liker UID matching document ID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Like timestamp via serverTimestamp" }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "ClassMemeComment": {
+      "title": "ClassMemeComment",
+      "description": "Comment on a Memogram post",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Comment document ID" },
+        "authorId": { "type": "string", "description": "Author UID" },
+        "authorName": { "type": "string", "description": "Author display name" },
+        "text": { "type": "string", "description": "Comment body" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp via serverTimestamp" }
+      },
+      "required": ["authorId", "authorName", "text", "createdAt"]
+    },
+    "CallRoom": {
+      "title": "CallRoom",
+      "description": "Discord-style voice/video channel room inside a class",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Call room document ID" },
+        "title": { "type": "string", "description": "Room display name" },
+        "createdBy": { "type": "string", "description": "Creator UID" },
+        "isVideoEnabled": { "type": "boolean", "description": "Whether video is enabled in this room" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp via serverTimestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp via serverTimestamp" }
+      },
+      "required": ["title", "createdBy", "isVideoEnabled", "createdAt"]
+    },
+    "CallParticipant": {
+      "title": "CallParticipant",
+      "description": "Active participant presence inside a Discord-style call room",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Participant UID matching document ID" },
+        "displayName": { "type": "string", "description": "Participant display name" },
+        "micOn": { "type": "boolean", "description": "Whether microphone is unmuted" },
+        "cameraOn": { "type": "boolean", "description": "Whether camera is streaming" },
+        "deafened": { "type": "boolean", "description": "Whether participant deafened audio" },
+        "speaking": { "type": "boolean", "description": "Whether voice activity is detected" },
+        "joinedAt": { "type": "string", "format": "date-time", "description": "Join timestamp via serverTimestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Heartbeat/state update timestamp via serverTimestamp" }
+      },
+      "required": ["userId", "displayName", "micOn", "cameraOn", "deafened", "speaking", "joinedAt"]
+    },
+    "CallSignal": {
+      "title": "CallSignal",
+      "description": "WebRTC signaling packet exchanged between two room participants",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Signal document ID" },
+        "fromUid": { "type": "string", "description": "Sender participant UID" },
+        "toUid": { "type": "string", "description": "Recipient participant UID" },
+        "type": { "type": "string", "enum": ["offer", "answer", "ice"], "description": "WebRTC signal type" },
+        "payload": { "type": "string", "description": "Serialized SDP or ICE candidate JSON" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp via serverTimestamp" }
+      },
+      "required": ["fromUid", "toUid", "type", "payload", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile, timetable settings, and single active class ID"
+    },
+    "/users/{userId}/lessons/{lessonId}": {
+      "schema": { "$ref": "#/entities/Lesson" },
+      "description": "User scheduled school lessons"
+    },
+    "/users/{userId}/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/ScheduleBackup" },
+      "description": "Cloud backup snapshots of timetable"
+    },
+    "/classCodes/{code}": {
+      "schema": { "$ref": "#/entities/ClassCode" },
+      "description": "6-digit invite code point-lookup directory"
+    },
+    "/classes/{classId}": {
+      "schema": { "$ref": "#/entities/Classroom" },
+      "description": "Class metadata and membership count"
+    },
+    "/classes/{classId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/ClassMember" },
+      "description": "Members belonging to a class"
+    },
+    "/classes/{classId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ClassMessage" },
+      "description": "Class chat messages"
+    },
+    "/classes/{classId}/ideas/{ideaId}": {
+      "schema": { "$ref": "#/entities/ClassIdea" },
+      "description": "Class ideas board items"
+    },
+    "/classes/{classId}/ideas/{ideaId}/votes/{voterUid}": {
+      "schema": { "$ref": "#/entities/ClassIdeaVote" },
+      "description": "Per-user vote records for an idea"
+    },
+    "/classes/{classId}/memes/{memeId}": {
+      "schema": { "$ref": "#/entities/ClassMeme" },
+      "description": "Memogram posts"
+    },
+    "/classes/{classId}/memes/{memeId}/likes/{likerUid}": {
+      "schema": { "$ref": "#/entities/ClassMemeLike" },
+      "description": "Per-user likes for a Memogram post"
+    },
+    "/classes/{classId}/memes/{memeId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/ClassMemeComment" },
+      "description": "Comments on a Memogram post"
+    },
+    "/classes/{classId}/callRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/CallRoom" },
+      "description": "Group voice/video call channels inside a class"
+    },
+    "/classes/{classId}/callRooms/{roomId}/participants/{participantUid}": {
+      "schema": { "$ref": "#/entities/CallParticipant" },
+      "description": "Live call participants inside a room"
+    },
+    "/classes/{classId}/callRooms/{roomId}/signals/{signalId}": {
+      "schema": { "$ref": "#/entities/CallSignal" },
+      "description": "Peer-to-peer WebRTC signaling messages"
+    }
+  }
+}

@@ -25,3 +25,27 @@ replay_pid*
 
 # Kotlin Gradle plugin data, see https://kotlinlang.org/docs/whatsnew20.html#new-directory-for-kotlin-data-in-gradle-projects
 .kotlin/
+# Tablics / Android secrets
+.env
+.env.*
+!.env.example
+local.properties
+*.jks
+*.keystore
+*.apk
+debug.keystore
+.aistudio/
+.gradle/
+build/
+EOFcd ~/storage/shared/Download/Themes-v16.1.0.125
+
+cp -r app build.gradle.kts cloudflare-worker firebase-applet-config.json firebase-blueprint.json firebase.json firestore.rules firestore.test.js gradle gradle.properties gradlew metadata.json public settings.gradle.kts test_svg.svg .env.example ~/tablics-app/
+
+chmod +x ~/tablics-app/gradlew
+
+
+cd ~/storage/shared/Download/Themes-v16.1.0.125
+
+cp -r app build.gradle.kts cloudflare-worker firebase-applet-config.json firebase-blueprint.json firebase.json firestore.rules firestore.test.js gradle gradle.properties gradlew metadata.json public settings.gradle.kts test_svg.svg .env.example ~/tablics-app/
+
+chmod +x ~/tablics-app/gradlew
