@@ -1,0 +1,36 @@
+name: Tablics isolated OAuth tests
+
+on:
+  pull_request:
+    paths:
+      - "cloudflare/**"
+      - ".github/workflows/oauth-test-environment.yml"
+  push:
+    branches:
+      - "fix/oauth-gemini-compatibility"
+    paths:
+      - "cloudflare/**"
+      - ".github/workflows/oauth-test-environment.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  local-oauth-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Update npm for current dependency resolver
+        run: npm install --global npm@11
+      - name: Install test dependencies
+        run: npm install --no-audit --no-fund
+      - name: Run isolated Workers tests
+        run: npm test
