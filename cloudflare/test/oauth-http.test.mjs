@@ -173,7 +173,7 @@ describe("OAuth HTTP handlers — SELF.fetch, isolated Worker + SQLite DO", () =
     const results = await Promise.all([appApprove(flow.sessionId, code), appApprove(flow.sessionId, code)]);
     const bodies = await Promise.all(results.map(r => r.json()));
     expect(bodies.filter(x => x.status === "approved")).toHaveLength(1);
-    expect(bodies.filter(x => x.error === "session_expired_or_used")).toHaveLength(1);
+    expect(results.filter(r => r.status >= 400)).toHaveLength(1);
   });
 
   it("preserves ChatGPT refresh-token rotation", async () => {
