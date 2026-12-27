@@ -232,7 +232,7 @@ test("Full OAuth 2.1 + PKCE S256 + MCP tools + per-student isolation + revocatio
   // Re-issue auth code via Card ID + Password for valid token exchange
   const authGet2 = await callWorker(
     kv,
-    `/oauth/authorize?client_id=${encodeURIComponent(client.client_id)}&redirect_uri=${encodeURIComponent(client.redirect_uris[0])}&response_type=code&state=s2&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`
+    `/oauth/authorize?client_id=${encodeURIComponent(client.client_id)}&redirect_uri=${encodeURIComponent(client.redirect_uris[0])}&response_type=code&state=s2&scope=schedule%3Aread+homework%3Aread+events%3Aread&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`
   );
   const csrf2 = (await authGet2.text()).match(/name="csrf" value="([0-9a-f]{32})"/)[1];
   const authPost2 = await callWorker(kv, "/oauth/authorize", {
