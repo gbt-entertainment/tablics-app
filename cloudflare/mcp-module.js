@@ -95,14 +95,15 @@ export async function handleMcpRoute(request, env, path, method) {
 
   // OAuth 2.1 routes
   if (path === "/oauth/register" && method === "POST") return handleRegister(request, env.Tablics);
-  if (path === "/oauth/authorize" && method === "GET") return handleAuthorizeGet(request, env.Tablics, baseUrl);
+  if (path.startsWith("/oauth/") && !env.OAUTH_ATOMIC_STATE) return jsonRes({ error: "server_error", error_description: "OAuth Durable Object binding is not configured" }, 503);
+  if (path === "/oauth/authorize" && method === "GET") return handleAuthorizeGet(request, env, baseUrl);
   if (path === "/oauth/authorize" && method === "POST") return handleAuthorizePost(request, env, baseUrl);
-  if (path === "/oauth/app-consent" && method === "GET") return handleAppConsentGet(request, env.Tablics, baseUrl);
-  if (path === "/oauth/session" && method === "GET") return handleGetSession(request, env.Tablics);
-  if (path === "/oauth/session-status" && method === "GET") return handleSessionStatus(request, env.Tablics);
-  if (path === "/oauth/session-complete" && method === "GET") return handleSessionComplete(request, env.Tablics);
-  if (path === "/oauth/app-approve" && method === "POST") return handleAppApprove(request, env.Tablics);
-  if (path === "/oauth/token" && method === "POST") return handleToken(request, env.Tablics);
+  if (path === "/oauth/app-consent" && method === "GET") return handleAppConsentGet(request, env, baseUrl);
+  if (path === "/oauth/session" && method === "GET") return handleGetSession(request, env);
+  if (path === "/oauth/session-status" && method === "GET") return handleSessionStatus(request, env);
+  if (path === "/oauth/session-complete" && method === "GET") return handleSessionComplete(request, env);
+  if (path === "/oauth/app-approve" && method === "POST") return handleAppApprove(request, env);
+  if (path === "/oauth/token" && method === "POST") return handleToken(request, env);
   if (path === "/oauth/revoke" && method === "POST") return handleRevoke(request, env.Tablics);
 
   if (isMcp) {
@@ -319,301 +320,184 @@ async function handleRegister(request, kv) {
 }
 
 // ---------- OAuth Session + One-Time CSRF + Android App Link Flow ----------
-async function handleAuthorizeGet(request, kv, baseUrl) {
+async function handleAuthorizeGet(request, env, baseUrl) {
+  const kv = env.Tablics, state = await oauthState(env);
   const q = new URL(request.url).searchParams;
-  const clientId = q.get("client_id") || "";
-  const redirectUri = q.get("redirect_uri") || "";
-  const responseType = q.get("response_type") || "";
-  const codeChallenge = q.get("code_challenge") || "";
-  const method = q.get("code_challenge_method") || "";
-  const state = q.get("state") || "";
+  const clientId = q.get("client_id") || "", redirectUri = q.get("redirect_uri") || "";
+  const responseType = q.get("response_type") || "", codeChallenge = q.get("code_challenge") || "";
+  const method = q.get("code_challenge_method") || "", oauthStateValue = q.get("state") || "";
   const scopes = parseScopes(q.get("scope"));
-
   const client = await getClient(kv, clientId);
   if (!client) return htmlRes(errorHtml("Unknown or expired OAuth client."), 400);
-  // Exact redirect_uri match
   if (!client.redirect_uris.includes(redirectUri)) return htmlRes(errorHtml("Invalid redirect_uri."), 400);
-  if (responseType !== "code") return redirErr(redirectUri, "unsupported_response_type", "Use response_type=code", state);
-  if (!codeChallenge || method !== "S256") return redirErr(redirectUri, "invalid_request", "PKCE S256 required", state);
-
-  const sessionId = "tbs_" + randomToken(24);
-  const csrfToken = "tbcsrf_" + randomToken(24);
+  if (responseType !== "code") return redirErr(redirectUri, "unsupported_response_type", "Use response_type=code", oauthStateValue);
+  if (!codeChallenge || method !== "S256") return redirErr(redirectUri, "invalid_request", "PKCE S256 required", oauthStateValue);
+  const sessionId = "tbs_" + randomToken(24), csrfToken = "tbcsrf_" + randomToken(24);
   const now = Math.floor(Date.now() / 1000);
-  await kv.put("mcp:sess:" + sessionId, JSON.stringify({
-    session_id: sessionId,
-    csrf_token: csrfToken,
-    csrf_used: false,
-    client_id: clientId,
-    client_name: client.client_name,
-    redirect_uri: redirectUri,
-    code_challenge: codeChallenge,
-    code_challenge_method: "S256",
-    state,
-    scopes,
-    status: "pending",
-    created_at: now,
-    expires_at: now + SESSION_TTL,
-  }), { expirationTtl: SESSION_TTL });
-
-  return htmlRes(consentHtml({
-    clientName: client.client_name,
-    sessionId,
-    csrfToken,
-    appLinkUrl: baseUrl + "/oauth/app-consent?session=" + encodeURIComponent(sessionId),
-    scopes,
-  }));
-}
-
-async function handleAppConsentGet(request, kv, baseUrl) {
-  const sessionId = new URL(request.url).searchParams.get("session") || "";
-  const sess = await getSession(kv, sessionId);
-  if (!sess || sess.status !== "pending") {
-    return htmlRes(errorHtml("OAuth-сессия истекла или уже использована. Вернитесь в ChatGPT и нажмите Connect заново."), 400);
+  const record = { client_id: clientId, client_name: client.client_name, redirect_uri: redirectUri,
+    code_challenge: codeChallenge, code_challenge_method: "S256", state: oauthStateValue,
+    scopes, created_at: now };
+  if (!(await state.createSession(sessionId, csrfToken, now + SESSION_TTL, record))) {
+    return jsonRes({ error: "server_error" }, 500);
   }
-  return htmlRes(consentHtml({
-    clientName: sess.client_name,
-    sessionId: sess.session_id,
-    csrfToken: sess.csrf_token,
-    appLinkUrl: baseUrl + "/oauth/app-consent?session=" + encodeURIComponent(sess.session_id),
-    scopes: sess.scopes,
-    fallbackNote: "Приложение Tablics не открылось автоматически? Вы можете подтвердить вход прямо здесь.",
-  }));
+  return htmlRes(consentHtml({ clientName: client.client_name, sessionId, csrfToken,
+    appLinkUrl: baseUrl + "/oauth/app-consent?session=" + encodeURIComponent(sessionId), scopes }));
 }
-
-async function handleGetSession(request, kv) {
+async function handleAppConsentGet(request, env, baseUrl) {
   const sessionId = new URL(request.url).searchParams.get("session") || "";
-  const sess = await getSession(kv, sessionId);
+  const sess = await readOAuthSession(env, sessionId);
+  if (!sess || sess.status !== "pending") return htmlRes(errorHtml("OAuth-сессия истекла или уже использована. Вернитесь в ChatGPT и нажмите Connect заново."), 400);
+  return htmlRes(consentHtml({ clientName: sess.client_name, sessionId: sess.session_id, csrfToken: sess.csrf_token,
+    appLinkUrl: baseUrl + "/oauth/app-consent?session=" + encodeURIComponent(sess.session_id), scopes: sess.scopes,
+    fallbackNote: "Приложение Tablics не открылось автоматически? Вы можете подтвердить вход прямо здесь." }));
+}
+async function handleGetSession(request, env) {
+  const sessionId = new URL(request.url).searchParams.get("session") || "";
+  const sess = await readOAuthSession(env, sessionId), now = Math.floor(Date.now() / 1000);
   if (!sess) return jsonRes({ ok: false, error: "session_not_found", status: "expired" }, 404);
-  if (sess.expires_at < Math.floor(Date.now() / 1000)) return jsonRes({ ok: false, error: "session_expired", status: "expired" }, 410);
-  return jsonRes({
-    ok: true,
-    sessionId: sess.session_id,
-    clientName: sess.client_name,
+  if (sess.expires_at < now) return jsonRes({ ok: false, error: "session_expired", status: "expired" }, 410);
+  return jsonRes({ ok: true, sessionId: sess.session_id, clientName: sess.client_name,
     promptTitle: "Разрешить " + sess.client_name + " доступ к расписанию и домашним заданиям?",
-    scopes: sess.scopes,
-    scopeDescriptions: sess.scopes.map((s) => ({ scope: s, description: SCOPE_DESC[s] || s })),
-    status: sess.status,
-    expiresAt: sess.expires_at,
-  });
+    scopes: sess.scopes, scopeDescriptions: sess.scopes.map((x) => ({ scope: x, description: SCOPE_DESC[x] || x })),
+    status: sess.status, expiresAt: sess.expires_at });
 }
-
-async function handleSessionStatus(request, kv) {
+async function handleSessionStatus(request, env) {
   const sessionId = new URL(request.url).searchParams.get("session") || "";
-  const sess = await getSession(kv, sessionId);
+  const sess = await readOAuthSession(env, sessionId);
   if (!sess || sess.expires_at < Math.floor(Date.now() / 1000)) return jsonRes({ status: "expired" }, 200);
   return jsonRes({ status: sess.status }, 200);
 }
-
-async function handleSessionComplete(request, kv) {
+async function handleSessionComplete(request, env) {
   const sessionId = new URL(request.url).searchParams.get("session") || "";
-  const sess = await getSession(kv, sessionId);
-  if (!sess || !sess.completion_url) return htmlRes(errorHtml("Сессия авторизации уже завершена или истекла."), 400);
+  const state = await oauthState(env), sess = await readOAuthSession(env, sessionId);
+  if (!sess || !sess.completion_url || !["approved", "denied"].includes(sess.status)) {
+    return htmlRes(errorHtml("Сессия авторизации уже завершена или истекла."), 400);
+  }
   const target = sess.completion_url;
-  await kv.delete("mcp:sess:" + sessionId);
+  const removed = await state.deleteCompletedSession(sessionId, sess.status, Math.floor(Date.now() / 1000));
+  if (!removed) return htmlRes(errorHtml("Сессия уже завершена."), 400);
   return Response.redirect(target, 302);
 }
-
-async function handleAppApprove(request, kv) {
+async function handleAppApprove(request, env) {
+  const kv = env.Tablics, state = await oauthState(env);
   if (!(await rateLimit(kv, "app_approve", clientIp(request), 20, 60))) return jsonRes({ ok: false, error: "too_many_requests" }, 429);
-  let body;
-  try { body = await request.json(); } catch { return jsonRes({ ok: false, error: "invalid_json" }, 400); }
-
-  const sessionId = String(body?.sessionId || "").trim();
-  const decision = String(body?.decision || "").trim();
+  let body; try { body = await request.json(); } catch { return jsonRes({ ok: false, error: "invalid_json" }, 400); }
+  const sessionId = String(body?.sessionId || "").trim(), decision = String(body?.decision || "").trim();
   if (!SESS_RE.test(sessionId)) return jsonRes({ ok: false, error: "invalid_session" }, 400);
-
-  const sess = await getSession(kv, sessionId);
-  const now = Math.floor(Date.now() / 1000);
-  if (!sess || sess.expires_at < now || sess.status !== "pending") {
-    return jsonRes({ ok: false, error: "session_expired_or_used" }, 400);
-  }
-
+  const sess = await readOAuthSession(env, sessionId), now = Math.floor(Date.now() / 1000);
+  if (!sess || sess.expires_at < now || sess.status !== "pending") return jsonRes({ ok: false, error: "session_expired_or_used" }, 400);
   if (decision === "deny") {
-    const redir = new URL(sess.redirect_uri);
-    redir.searchParams.set("error", "access_denied");
+    const redir = new URL(sess.redirect_uri); redir.searchParams.set("error", "access_denied");
     redir.searchParams.set("error_description", "Cancelled in Tablics app");
     if (sess.state) redir.searchParams.set("state", sess.state);
-    await kv.put("mcp:sess:" + sessionId, JSON.stringify({ ...sess, status: "denied", csrf_used: true, completion_url: redir.toString() }), { expirationTtl: 120 });
-    return jsonRes({ ok: true, status: "denied", redirectUrl: redir.toString() });
+    const claimed = await state.claimSession(sessionId, sess.csrf_token, "denied", now, redir.toString());
+    return claimed ? jsonRes({ ok: true, status: "denied", redirectUrl: redir.toString() }) : jsonRes({ ok: false, error: "session_expired_or_used" }, 400);
   }
   if (decision !== "approve") return jsonRes({ ok: false, error: "invalid_decision" }, 400);
-
-  // Supports password login OR one-time linkCode issued by POST /api/mcp/link-code
   let student = null;
   if (body?.linkCode) {
     const lc = String(body.linkCode).replace(/\D/g, "");
     if (lc.length === 6) {
-      const lcHash = await sha256Hex("link:" + lc);
-      const lcRec = await kv.get("mcp:link:" + lcHash, "json");
-      await kv.delete("mcp:link:" + lcHash);
-      if (lcRec && lcRec.expires_at >= now) {
-        student = { cardHash: lcRec.card_hash, cardId: lcRec.card_id };
-      }
+      const lcHash = await sha256Hex("link:" + lc), lcRec = await kv.get("mcp:link:" + lcHash, "json");
+      if (lcRec && lcRec.expires_at >= now) { student = { cardHash: lcRec.card_hash, cardId: lcRec.card_id }; await kv.delete("mcp:link:" + lcHash); }
     }
-  } else {
-    student = await authenticateBodyAccount(kv, body);
-  }
+  } else student = await authenticateBodyAccount(kv, body);
   if (!student) return jsonRes({ ok: false, error: "invalid_credentials" }, 401);
-
-  const code = "tbac_" + randomToken(32);
-  const codeHash = await sha256Hex(code);
-  await kv.put("mcp:code:" + codeHash, JSON.stringify({
-    client_id: sess.client_id,
-    redirect_uri: sess.redirect_uri,
-    code_challenge: sess.code_challenge,
-    scopes: sess.scopes,
-    card_hash: student.cardHash,
-    card_id: student.cardId,
-    created_at: now,
-    expires_at: now + CODE_TTL,
-  }), { expirationTtl: CODE_TTL });
-
-  const redir = new URL(sess.redirect_uri);
-  redir.searchParams.set("code", code);
-  if (sess.state) redir.searchParams.set("state", sess.state);
-
-  await kv.put("mcp:sess:" + sessionId, JSON.stringify({ ...sess, status: "approved", csrf_used: true, completion_url: redir.toString() }), { expirationTtl: 120 });
+  const code = "tbac_" + randomToken(32), codeHash = await sha256Hex(code);
+  const redir = new URL(sess.redirect_uri); redir.searchParams.set("code", code); if (sess.state) redir.searchParams.set("state", sess.state);
+  const codeRecord = { client_id: sess.client_id, redirect_uri: sess.redirect_uri, code_challenge: sess.code_challenge,
+    code_challenge_method: "S256", scopes: sess.scopes, card_hash: student.cardHash, card_id: student.cardId,
+    created_at: now, expires_at: now + CODE_TTL };
+  const approved = await state.approveSessionAndCreateCode(sessionId, sess.csrf_token, now, codeHash, codeRecord, redir.toString());
+  if (!approved) return jsonRes({ ok: false, error: "session_expired_or_used" }, 400);
   return jsonRes({ ok: true, status: "approved", redirectUrl: redir.toString() });
 }
-
 async function handleAuthorizePost(request, env, baseUrl) {
-  const kv = env.Tablics;
+  const kv = env.Tablics, state = await oauthState(env);
   if (!(await rateLimit(kv, "auth", clientIp(request), 20, 60))) return htmlRes(errorHtml("Too many attempts. Wait 1 minute."), 429);
-  const f = await request.formData();
-  const action = String(f.get("action") || "approve");
-  const sessionId = String(f.get("session") || "").trim();
-  const csrfToken = String(f.get("csrf_token") || "").trim();
-  const identifier = String(f.get("identifier") || "").trim();
-  const password = String(f.get("password") || "");
-
-  const sess = await getSession(kv, sessionId);
-  const now = Math.floor(Date.now() / 1000);
-  if (!sess || sess.expires_at < now || sess.status !== "pending") {
-    return htmlRes(errorHtml("OAuth-сессия истекла или уже использована."), 400);
-  }
-  // One-time CSRF check
-  if (!csrfToken || sess.csrf_used || !sess.csrf_token || !timingSafeEq(csrfToken, sess.csrf_token)) {
+  const f = await request.formData(), action = String(f.get("action") || "approve");
+  const sessionId = String(f.get("session") || "").trim(), csrfToken = String(f.get("csrf_token") || "").trim();
+  const identifier = String(f.get("identifier") || "").trim(), password = String(f.get("password") || "");
+  const sess = await readOAuthSession(env, sessionId), now = Math.floor(Date.now() / 1000);
+  if (!sess || sess.expires_at < now || sess.status !== "pending") return htmlRes(errorHtml("OAuth-сессия истекла или уже использована."), 400);
+  if (!csrfToken || !sess.csrf_token || !timingSafeEq(csrfToken, sess.csrf_token)) {
     return htmlRes(errorHtml("Недействительный или повторно использованный CSRF-токен. Начните подключение заново."), 403);
   }
   if (action === "deny") {
-    await kv.delete("mcp:sess:" + sessionId);
-    return redirErr(sess.redirect_uri, "access_denied", "Cancelled by user", sess.state);
+    const ok = await state.claimSession(sessionId, csrfToken, "denied", now, null);
+    return ok ? redirErr(sess.redirect_uri, "access_denied", "Cancelled by user", sess.state) : htmlRes(errorHtml("OAuth-сессия уже использована."), 400);
   }
-
   const student = await verifyTablicsLogin(kv, identifier, password);
   if (!student) {
-    // Rotate CSRF token for retry while keeping session single-use
     const nextCsrf = "tbcsrf_" + randomToken(24);
-    await kv.put("mcp:sess:" + sessionId, JSON.stringify({ ...sess, csrf_token: nextCsrf, csrf_used: false }), {
-      expirationTtl: Math.max(sess.expires_at - now, 60),
-    });
-    return htmlRes(consentHtml({
-      clientName: sess.client_name,
-      sessionId,
-      csrfToken: nextCsrf,
-      appLinkUrl: baseUrl + "/oauth/app-consent?session=" + encodeURIComponent(sessionId),
-      scopes: sess.scopes,
-      identifier,
-      error: "Неверный Card ID / Email или пароль Tablics.",
-    }), 401);
+    const rotated = await state.rotateSessionCsrf(sessionId, csrfToken, nextCsrf, now);
+    if (!rotated) return htmlRes(errorHtml("OAuth-сессия уже использована."), 400);
+    return htmlRes(consentHtml({ clientName: sess.client_name, sessionId, csrfToken: nextCsrf,
+      appLinkUrl: baseUrl + "/oauth/app-consent?session=" + encodeURIComponent(sessionId), scopes: sess.scopes,
+      identifier, error: "Неверный Card ID / Email или пароль Tablics." }), 401);
   }
-
-  // Mark CSRF consumed and delete session immediately
-  const code = "tbac_" + randomToken(32);
-  const codeHash = await sha256Hex(code);
-  await kv.put("mcp:code:" + codeHash, JSON.stringify({
-    client_id: sess.client_id,
-    redirect_uri: sess.redirect_uri,
-    code_challenge: sess.code_challenge,
-    scopes: sess.scopes,
-    card_hash: student.cardHash,
-    card_id: student.cardId,
-    created_at: now,
-    expires_at: now + CODE_TTL,
-  }), { expirationTtl: CODE_TTL });
-
-  await kv.delete("mcp:sess:" + sessionId);
-  const redir = new URL(sess.redirect_uri);
-  redir.searchParams.set("code", code);
-  if (sess.state) redir.searchParams.set("state", sess.state);
+  const code = "tbac_" + randomToken(32), codeHash = await sha256Hex(code);
+  const redir = new URL(sess.redirect_uri); redir.searchParams.set("code", code); if (sess.state) redir.searchParams.set("state", sess.state);
+  const record = { client_id: sess.client_id, redirect_uri: sess.redirect_uri, code_challenge: sess.code_challenge,
+    code_challenge_method: "S256", scopes: sess.scopes, card_hash: student.cardHash, card_id: student.cardId,
+    created_at: now, expires_at: now + CODE_TTL };
+  const approved = await state.approveSessionAndCreateCode(sessionId, csrfToken, now, codeHash, record, redir.toString());
+  if (!approved) return htmlRes(errorHtml("OAuth-сессия уже использована."), 400);
   return Response.redirect(redir.toString(), 302);
 }
-
-// ---------- OAuth Token & Revocation (with per-user token index) ----------
-async function handleToken(request, kv) {
+async function handleToken(request, env) {
+  const kv = env.Tablics, state = await oauthState(env);
   if (!(await rateLimit(kv, "tok", clientIp(request), 40, 60))) return jsonRes({ error: "too_many_requests" }, 429);
   const form = new URLSearchParams(await request.text());
-  let clientId = form.get("client_id") || "";
-  let clientSecret = form.get("client_secret") || "";
+  let clientId = form.get("client_id") || "", clientSecret = form.get("client_secret") || "";
   const authH = request.headers.get("Authorization") || "";
   if (authH.startsWith("Basic ")) {
-    try {
-      const dec = atob(authH.slice(6).trim());
-      const i = dec.indexOf(":");
-      if (i !== -1) { clientId = decodeURIComponent(dec.slice(0, i)); clientSecret = decodeURIComponent(dec.slice(i + 1)); }
-    } catch { return jsonRes({ error: "invalid_client" }, 401); }
+    try { const dec = atob(authH.slice(6).trim()), i = dec.indexOf(":"); if (i !== -1) { clientId = decodeURIComponent(dec.slice(0, i)); clientSecret = decodeURIComponent(dec.slice(i + 1)); } }
+    catch { return jsonRes({ error: "invalid_client" }, 401); }
   }
   const client = await getClient(kv, clientId);
   if (!client) return jsonRes({ error: "invalid_client" }, 401);
-  if (client.token_endpoint_auth_method !== "none") {
-    if (!clientSecret || !client.client_secret_hash || !timingSafeEq(await sha256Hex(clientSecret), client.client_secret_hash)) {
-      return jsonRes({ error: "invalid_client" }, 401);
-    }
-  }
-
-  const grant = form.get("grant_type") || "";
-  const now = Math.floor(Date.now() / 1000);
-
+  if (client.token_endpoint_auth_method !== "none" && (!clientSecret || !client.client_secret_hash ||
+      !timingSafeEq(await sha256Hex(clientSecret), client.client_secret_hash))) return jsonRes({ error: "invalid_client" }, 401);
+  const grant = form.get("grant_type") || "", now = Math.floor(Date.now() / 1000);
   if (grant === "authorization_code") {
-    const code = form.get("code") || "";
-    const redirectUri = form.get("redirect_uri") || "";
-    const verifier = form.get("code_verifier") || "";
+    const code = form.get("code") || "", redirectUri = form.get("redirect_uri") || "", verifier = form.get("code_verifier") || "";
     if (!code || !redirectUri || !verifier) return jsonRes({ error: "invalid_request" }, 400);
-    const codeHash = await sha256Hex(code);
-    const rec = await kv.get("mcp:code:" + codeHash, "json");
-    await kv.delete("mcp:code:" + codeHash);
-    if (!rec || rec.expires_at < now || rec.client_id !== clientId || rec.redirect_uri !== redirectUri) {
-      return jsonRes({ error: "invalid_grant" }, 400);
-    }
-    if (!(await verifyPkce(verifier, rec.code_challenge))) return jsonRes({ error: "invalid_grant", error_description: "PKCE failed" }, 400);
+    if (!client.redirect_uris.includes(redirectUri)) return jsonRes({ error: "invalid_grant" }, 400);
+    if (verifier.length < 43 || verifier.length > 128) return jsonRes({ error: "invalid_grant", error_description: "PKCE failed" }, 400);
+    const codeHash = await sha256Hex(code), challenge = await sha256B64Url(verifier);
+    const rec = await state.consumeAuthorizationCode(codeHash, clientId, redirectUri, challenge, now);
+    if (!rec) return jsonRes({ error: "invalid_grant" }, 400);
     return issueTokens(kv, clientId, client.client_name, rec.card_hash, rec.card_id, rec.scopes);
   }
-
   if (grant === "refresh_token") {
-    const rt = form.get("refresh_token") || "";
-    if (!rt) return jsonRes({ error: "invalid_request" }, 400);
-    const rtHash = await sha256Hex(rt);
-    const rec = await kv.get("mcp:rt:" + rtHash, "json");
+    const rt = form.get("refresh_token") || ""; if (!rt) return jsonRes({ error: "invalid_request" }, 400);
+    const rtHash = await sha256Hex(rt), rec = await kv.get("mcp:rt:" + rtHash, "json");
     if (!rec || rec.exp < now || rec.client_id !== clientId) return jsonRes({ error: "invalid_grant" }, 400);
-    await kv.delete("mcp:rt:" + rtHash);
-    if (rec.ath) await kv.delete("mcp:at:" + rec.ath);
+    const isGeminiPersistent = /^(google|gemini)$/i.test(String(client.client_name || "").trim());
+    if (isGeminiPersistent) {
+      const at = "tbat_" + randomToken(32), atH = await sha256Hex(at), nextExp = now + REFRESH_TTL;
+      await kv.put("mcp:at:" + atH, JSON.stringify({ t: "a", client_id: clientId, card_hash: rec.card_hash, card_id: rec.card_id,
+        scopes: rec.scopes, exp: now + ACCESS_TTL, rth: rtHash }), { expirationTtl: ACCESS_TTL });
+      await kv.put("mcp:rt:" + rtHash, JSON.stringify({ ...rec, exp: nextExp, ath: atH }), { expirationTtl: REFRESH_TTL });
+      await updateUserTokenIndex(kv, rec.card_hash, atH, rtHash, clientId, client.client_name, rec.scopes, now, nextExp);
+      return jsonRes({ access_token: at, token_type: "Bearer", expires_in: ACCESS_TTL, refresh_token: rt, scope: rec.scopes.join(" ") });
+    }
+    await kv.delete("mcp:rt:" + rtHash); if (rec.ath) await kv.delete("mcp:at:" + rec.ath);
     return issueTokens(kv, clientId, client.client_name, rec.card_hash, rec.card_id, rec.scopes);
   }
-
   return jsonRes({ error: "unsupported_grant_type" }, 400);
 }
-
 async function issueTokens(kv, clientId, clientName, cardHash, cardId, scopes) {
-  const now = Math.floor(Date.now() / 1000);
-  const at = "tbat_" + randomToken(32);
-  const rt = "tbrt_" + randomToken(32);
-  const atH = await sha256Hex(at);
-  const rtH = await sha256Hex(rt);
+  const now = Math.floor(Date.now() / 1000), at = "tbat_" + randomToken(32), rt = "tbrt_" + randomToken(32);
+  const atH = await sha256Hex(at), rtH = await sha256Hex(rt);
   await Promise.all([
     kv.put("mcp:at:" + atH, JSON.stringify({ t: "a", client_id: clientId, card_hash: cardHash, card_id: cardId, scopes, exp: now + ACCESS_TTL, rth: rtH }), { expirationTtl: ACCESS_TTL }),
     kv.put("mcp:rt:" + rtH, JSON.stringify({ t: "r", client_id: clientId, card_hash: cardHash, card_id: cardId, scopes, exp: now + REFRESH_TTL, ath: atH }), { expirationTtl: REFRESH_TTL }),
   ]);
-
-  // Index only hashed token IDs (never raw tokens) for /api/mcp/tokens & /api/mcp/tokens/revoke
-  const idxKey = "mcp:user_tokens:" + cardHash;
-  const idx = (await kv.get(idxKey, "json")) || [];
-  const nextIdx = idx.filter((x) => x?.expiresAt >= now).slice(-24);
-  nextIdx.push({ tokenId: atH, refreshHash: rtH, clientId, clientName: clientName || "ChatGPT", scopes, issuedAt: now, expiresAt: now + REFRESH_TTL });
-  await kv.put(idxKey, JSON.stringify(nextIdx), { expirationTtl: REFRESH_TTL });
-
+  await updateUserTokenIndex(kv, cardHash, atH, rtH, clientId, clientName, scopes, now, now + REFRESH_TTL);
   return jsonRes({ access_token: at, token_type: "Bearer", expires_in: ACCESS_TTL, refresh_token: rt, scope: scopes.join(" ") });
 }
-
 async function handleRevoke(request, kv) {
   const f = new URLSearchParams(await request.text());
   const tok = f.get("token") || "";
@@ -793,7 +677,25 @@ async function verifyPbkdf2(pw, stored) {
 function parseScopes(raw) { const s = String(raw || "").split(/\s+/).filter((x) => ALL_SCOPES.includes(x)); return s.length ? [...new Set(s)] : [...ALL_SCOPES]; }
 function isAllowedRedirectUri(u) { try { const p = new URL(u); return !p.hash && (p.protocol === "https:" || (p.protocol === "http:" && (p.hostname === "localhost" || p.hostname === "127.0.0.1"))); } catch { return false; } }
 async function getClient(kv, id) { return /^tb_[A-Za-z0-9_-]{8,80}$/.test(id) ? kv.get("mcp:client:" + id, "json") : null; }
-async function getSession(kv, id) { return SESS_RE.test(id) ? kv.get("mcp:sess:" + id, "json") : null; }
+async function oauthState(env) {
+  if (!env?.OAUTH_ATOMIC_STATE) throw new Error("OAUTH_ATOMIC_STATE binding is required for OAuth session/code state");
+  const id = env.OAUTH_ATOMIC_STATE.idFromName("tablics-oauth-global");
+  return env.OAUTH_ATOMIC_STATE.get(id);
+}
+async function readOAuthSession(env, sessionId) {
+  if (!SESS_RE.test(sessionId || "")) return null;
+  const row = await (await oauthState(env)).getSession(sessionId);
+  if (!row) return null;
+  return { ...row.payload, session_id: row.sessionId, csrf_token: row.csrfToken,
+    expires_at: row.expiresAt, status: row.status, completion_url: row.completionUrl };
+}
+async function updateUserTokenIndex(kv, cardHash, atH, rtH, clientId, clientName, scopes, now, expiresAt) {
+  const idxKey = "mcp:user_tokens:" + cardHash, idx = (await kv.get(idxKey, "json")) || [];
+  const nextIdx = idx.filter((x) => x?.expiresAt >= now).slice(-24);
+  nextIdx.push({ tokenId: atH, refreshHash: rtH, clientId, clientName: clientName || "ChatGPT", scopes,
+    issuedAt: now, expiresAt });
+  await kv.put(idxKey, JSON.stringify(nextIdx), { expirationTtl: REFRESH_TTL });
+}
 function clientIp(req) { return req.headers.get("CF-Connecting-IP") || "unknown"; }
 async function rateLimit(kv, bucket, id, limit, winSec) { const w = Math.floor(Date.now() / 1000 / winSec), k = "mcp:rl:" + bucket + ":" + id.replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 64) + ":" + w, n = Number(await kv.get(k, "text")) || 0; if (n >= limit) return false; await kv.put(k, String(n + 1), { expirationTtl: Math.max(winSec + 5, 60) }); return true; }
 function redirErr(uri, err, desc, state) { const u = new URL(uri); u.searchParams.set("error", err); u.searchParams.set("error_description", desc); if (state) u.searchParams.set("state", state); return Response.redirect(u.toString(), 302); }
