@@ -12,7 +12,7 @@ async function sha256(value) {
 async function challenge(verifier) {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
   let raw = ""; for (const b of digest) raw += String.fromCharCode(b);
-  return btoa(raw).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  return btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 async function post(path, body, headers = {}) {
   return SELF.fetch(BASE + path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", ...headers },
