@@ -1,0 +1,175 @@
+import { DurableObject } from "cloudflare:workers";
+
+/**
+ * Test-environment primitive for OAuth one-time state.
+ *
+ * All state is stored in this SQLite-backed Durable Object. Callers must pass
+ * SHA-256 hashes for authorization codes (never raw codes). Each operation that
+ * changes a code/session is a synchronous SQLite transaction.
+ *
+ * This class is NOT yet connected to handleToken/handleAuthorizePost/
+ * handleAppApprove in mcp-module.js. It is an isolated testable foundation.
+ */
+export class OAuthAtomicState extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS authorization_codes (
+        code_hash TEXT PRIMARY KEY,
+        client_id TEXT NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        pkce_challenge TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        payload_json TEXT NOT NULL,
+        consumed_at INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS oauth_sessions (
+        session_id TEXT PRIMARY KEY,
+        csrf_token TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        consumed_at INTEGER,
+        completion_url TEXT
+      );
+    `);
+  }
+
+  async createAuthorizationCode(codeHash, record) {
+    if (!codeHash || !record?.client_id || !record?.redirect_uri ||
+        !record?.code_challenge || !Number.isInteger(record?.expires_at)) {
+      throw new TypeError("Invalid authorization code record");
+    }
+    const result = this.ctx.storage.sql.exec(
+      `INSERT INTO authorization_codes
+       (code_hash, client_id, redirect_uri, pkce_challenge, expires_at, payload_json, consumed_at)
+       VALUES (?, ?, ?, ?, ?, ?, NULL)
+       ON CONFLICT(code_hash) DO NOTHING`,
+      codeHash,
+      record.client_id,
+      record.redirect_uri,
+      record.code_challenge,
+      record.expires_at,
+      JSON.stringify(record),
+    );
+    return result.rowsWritten === 1;
+  }
+
+  async consumeAuthorizationCode(codeHash, clientId, redirectUri, pkceChallenge, now) {
+    return this.ctx.storage.transactionSync(() => {
+      const changed = this.ctx.storage.sql.exec(
+        `UPDATE authorization_codes
+         SET consumed_at = ?
+         WHERE code_hash = ?
+           AND client_id = ?
+           AND redirect_uri = ?
+           AND pkce_challenge = ?
+           AND expires_at >= ?
+           AND consumed_at IS NULL`,
+        now, codeHash, clientId, redirectUri, pkceChallenge, now,
+      );
+      if (changed.rowsWritten !== 1) return null;
+      const row = this.ctx.storage.sql
+        .exec("SELECT payload_json FROM authorization_codes WHERE code_hash = ?", codeHash)
+        .toArray()[0];
+      return row ? JSON.parse(row.payload_json) : null;
+    });
+  }
+
+  async getAuthorizationCodeState(codeHash) {
+    const row = this.ctx.storage.sql
+      .exec("SELECT client_id, expires_at, consumed_at FROM authorization_codes WHERE code_hash = ?", codeHash)
+      .toArray()[0];
+    return row || null;
+  }
+
+  async createSession(sessionId, csrfToken, expiresAt, payload) {
+    const result = this.ctx.storage.sql.exec(
+      `INSERT INTO oauth_sessions
+       (session_id, csrf_token, expires_at, status, payload_json, consumed_at, completion_url)
+       VALUES (?, ?, ?, 'pending', ?, NULL, NULL)
+       ON CONFLICT(session_id) DO NOTHING`,
+      sessionId, csrfToken, expiresAt, JSON.stringify(payload ?? {}),
+    );
+    return result.rowsWritten === 1;
+  }
+
+  async getSession(sessionId) {
+    const row = this.ctx.storage.sql
+      .exec("SELECT session_id, csrf_token, expires_at, status, payload_json, consumed_at, completion_url FROM oauth_sessions WHERE session_id = ?", sessionId)
+      .toArray()[0];
+    if (!row) return null;
+    return {
+      sessionId: row.session_id,
+      csrfToken: row.csrf_token,
+      expiresAt: row.expires_at,
+      status: row.status,
+      consumedAt: row.consumed_at,
+      completionUrl: row.completion_url,
+      payload: JSON.parse(row.payload_json),
+    };
+  }
+
+  async claimSession(sessionId, csrfToken, decision, now, completionUrl = null) {
+    if (decision !== "approved" && decision !== "denied") {
+      throw new TypeError("Decision must be approved or denied");
+    }
+    return this.ctx.storage.transactionSync(() => {
+      const changed = this.ctx.storage.sql.exec(
+        `UPDATE oauth_sessions
+         SET status = ?, consumed_at = ?, completion_url = ?
+         WHERE session_id = ?
+           AND csrf_token = ?
+           AND status = 'pending'
+           AND expires_at >= ?
+           AND consumed_at IS NULL`,
+        decision, now, completionUrl, sessionId, csrfToken, now,
+      );
+      return changed.rowsWritten === 1;
+    });
+  }
+
+  async approveSessionAndCreateCode(sessionId, csrfToken, now, codeHash, codeRecord, completionUrl) {
+    if (!codeHash || !codeRecord?.client_id || !codeRecord?.redirect_uri ||
+        !codeRecord?.code_challenge || !Number.isInteger(codeRecord?.expires_at)) {
+      throw new TypeError("Invalid authorization code record");
+    }
+    return this.ctx.storage.transactionSync(() => {
+      const session = this.ctx.storage.sql
+        .exec(
+          `SELECT payload_json FROM oauth_sessions
+           WHERE session_id = ? AND csrf_token = ?
+             AND status = 'pending' AND expires_at >= ? AND consumed_at IS NULL`,
+          sessionId, csrfToken, now,
+        )
+        .toArray()[0];
+      if (!session) return null;
+
+      const inserted = this.ctx.storage.sql.exec(
+        `INSERT INTO authorization_codes
+         (code_hash, client_id, redirect_uri, pkce_challenge, expires_at, payload_json, consumed_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL)
+         ON CONFLICT(code_hash) DO NOTHING`,
+        codeHash,
+        codeRecord.client_id,
+        codeRecord.redirect_uri,
+        codeRecord.code_challenge,
+        codeRecord.expires_at,
+        JSON.stringify(codeRecord),
+      );
+      if (inserted.rowsWritten !== 1) return null;
+
+      const changed = this.ctx.storage.sql.exec(
+        `UPDATE oauth_sessions
+         SET status = 'approved', consumed_at = ?, completion_url = ?
+         WHERE session_id = ? AND csrf_token = ?
+           AND status = 'pending' AND expires_at >= ? AND consumed_at IS NULL`,
+        now, completionUrl, sessionId, csrfToken, now,
+      );
+      if (changed.rowsWritten !== 1) {
+        throw new Error("Session claim lost; transaction rolled back");
+      }
+      return JSON.parse(session.payload_json);
+    });
+  }
+}

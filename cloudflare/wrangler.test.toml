@@ -1,0 +1,20 @@
+# Local-only OAuth test Worker. Never use this config with --remote or deploy.
+name = "tablics-oauth-test-local"
+main = "worker.test.js"
+compatibility_date = "2026-12-27"
+compatibility_flags = []
+
+# Miniflare creates an isolated local namespace. These IDs are placeholders,
+# not Cloudflare Production namespace IDs.
+[[kv_namespaces]]
+binding = "Tablics"
+id = "00000000000000000000000000000001"
+preview_id = "00000000000000000000000000000002"
+
+[[durable_objects.bindings]]
+name = "OAUTH_ATOMIC_STATE"
+class_name = "OAuthAtomicState"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["OAuthAtomicState"]
