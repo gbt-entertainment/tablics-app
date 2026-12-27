@@ -478,11 +478,11 @@ async function handleToken(request, env) {
     if (!rec || rec.exp < now || rec.client_id !== clientId) return jsonRes({ error: "invalid_grant" }, 400);
     const isGeminiPersistent = /^(google|gemini)$/i.test(String(client.client_name || "").trim());
     if (isGeminiPersistent) {
-      const at = "tbat_" + randomToken(32), atH = await sha256Hex(at), nextExp = now + REFRESH_TTL;
+      const at = "tbat_" + randomToken(32), atH = await sha256Hex(at), nextExp = Math.max(now + REFRESH_TTL, rec.exp + 1);
       if (rec.ath) await kv.delete("mcp:at:" + rec.ath);
       await kv.put("mcp:at:" + atH, JSON.stringify({ t: "a", client_id: clientId, card_hash: rec.card_hash, card_id: rec.card_id,
         scopes: rec.scopes, exp: now + ACCESS_TTL, rth: rtHash }), { expirationTtl: ACCESS_TTL });
-      await kv.put("mcp:rt:" + rtHash, JSON.stringify({ ...rec, exp: nextExp, ath: atH }), { expirationTtl: REFRESH_TTL });
+      await kv.put("mcp:rt:" + rtHash, JSON.stringify({ ...rec, exp: nextExp, ath: atH }), { expirationTtl: Math.max(1, nextExp - now) });
       await updateUserTokenIndex(kv, rec.card_hash, atH, rtHash, clientId, client.client_name, rec.scopes, now, nextExp);
       return jsonRes({ access_token: at, token_type: "Bearer", expires_in: ACCESS_TTL, refresh_token: rt, scope: rec.scopes.join(" ") });
     }
