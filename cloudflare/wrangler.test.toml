@@ -1,6 +1,6 @@
 # Local-only OAuth test Worker. Never use this config with --remote or deploy.
 name = "tablics-oauth-test-local"
-main = "worker.test.js"
+main = "worker.js"
 compatibility_date = "2026-12-27"
 compatibility_flags = []
 
@@ -18,3 +18,6 @@ class_name = "OAuthAtomicState"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["OAuthAtomicState"]
+
+[vars]
+GEMINI_PERSISTENT_CLIENT_IDS = "tb_gemini_trusted_test_0000000000000000"
