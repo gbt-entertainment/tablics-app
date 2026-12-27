@@ -40,7 +40,7 @@ async function approvedCode(stub, { clientId, redirectUri, verifier, ttl = 300 }
   const code = randomId("code_");
   const codeHash = await sha256Hex(code);
   const challenge = await pkceS256(verifier);
-  const created = await stub.createSession(sessionId, csrf, now() + 600, { client_id: clientId });
+  const created = await stub.createSession(sessionId, csrf, now() + 600, { client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge, scopes: ["schedule:read"] });
   expect(created).toBe(true);
   const session = await stub.approveSessionAndCreateCode(
     sessionId,
