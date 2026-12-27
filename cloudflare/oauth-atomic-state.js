@@ -272,7 +272,7 @@ export class OAuthAtomicState extends DurableObject {
     });
   }
 
-  async approveSessionAndCreateCode(sessionId, csrfToken, now, codeHash, codeRecord, completionUrl) {
+  async approveSessionAndCreateCode(sessionId, csrfToken, now, codeHash, codeRecord, completionUrl, androidLinkCodeHash = null) {
     if (!codeHash || !codeRecord?.client_id || !codeRecord?.redirect_uri ||
         !codeRecord?.code_challenge || !Number.isInteger(codeRecord?.expires_at)) {
       throw new TypeError("Invalid authorization code record");
@@ -287,7 +287,35 @@ export class OAuthAtomicState extends DurableObject {
         )
         .toArray()[0];
       if (!session) return null;
-      const sessionPayload = JSON.parse(session.payload_json);
+      let sessionPayload = JSON.parse(session.payload_json);
+      if (androidLinkCodeHash) {
+        const link = this.ctx.storage.sql.exec(
+          `SELECT card_hash, card_id, expires_at, bound_session_id, consumed_at
+           FROM android_link_codes WHERE code_hash = ?`,
+          androidLinkCodeHash,
+        ).toArray()[0];
+        if (!link || link.expires_at < now || link.consumed_at !== null ||
+            !link.card_hash || !link.card_id ||
+            (link.bound_session_id && link.bound_session_id !== sessionId) ||
+            (sessionPayload.card_hash && sessionPayload.card_hash !== link.card_hash) ||
+            (sessionPayload.card_id && sessionPayload.card_id !== link.card_id)) return null;
+        const consumedLink = this.ctx.storage.sql.exec(
+          `UPDATE android_link_codes SET bound_session_id = ?, consumed_at = ?
+           WHERE code_hash = ? AND expires_at >= ? AND consumed_at IS NULL
+             AND (bound_session_id IS NULL OR bound_session_id = ?)
+           RETURNING code_hash`,
+          sessionId, now, androidLinkCodeHash, now, sessionId,
+        );
+        if (consumedLink.toArray().length !== 1) return null;
+        sessionPayload = { ...sessionPayload, card_hash: link.card_hash, card_id: link.card_id };
+        const bindOwner = this.ctx.storage.sql.exec(
+          `UPDATE oauth_sessions SET payload_json = ?
+           WHERE session_id = ? AND status = 'pending' AND expires_at >= ? AND consumed_at IS NULL
+           RETURNING session_id`,
+          JSON.stringify(sessionPayload), sessionId, now,
+        );
+        if (bindOwner.toArray().length !== 1) throw new Error("OAuth session owner binding lost; transaction rolled back");
+      }
       if (sessionPayload.client_id !== codeRecord.client_id ||
           sessionPayload.redirect_uri !== codeRecord.redirect_uri ||
           sessionPayload.code_challenge !== codeRecord.code_challenge ||
