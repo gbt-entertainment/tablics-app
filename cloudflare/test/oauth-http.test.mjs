@@ -239,12 +239,27 @@ describe("OAuth HTTP handlers — SELF.fetch, isolated Worker + SQLite DO", () =
     expect((await exchange(a.client_id, flow.code, redirect, flow.verifier)).status).toBe(200);
   });
 
-  it("rejects invalid CSRF and permits a single CSRF rotation after failed browser credentials", async () => {
-    const c = await register(), flow = await authorize(c, "https://client.example/callback");
-    const bad = await SELF.fetch(BASE + "/oauth/authorize", { method: "POST",
+  it("rejects invalid CSRF and atomically rotates CSRF after failed browser credentials", async () => {
+    const c = await register(), account = await seedBrowserAccount();
+    const flow = await authorize(c, "https://client.example/callback");
+    const invalid = await SELF.fetch(BASE + "/oauth/authorize", { method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ session: flow.sessionId, csrf_token: "bad-csrf", identifier: "BROWSER01",
+        password: account.password, action: "approve" }).toString() });
+    expect(invalid.status).toBe(403);
+    const failed = await SELF.fetch(BASE + "/oauth/authorize", { method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ session: flow.sessionId, csrf_token: flow.csrf, identifier: "BROWSER01",
         password: "incorrect", action: "approve" }).toString() });
-    expect(bad.status).toBe(403);
+    expect(failed.status).toBe(401);
+    const retryHtml = await failed.text();
+    const rotated = retryHtml.match(/name="csrf_token" value="([^"]+)"/)?.[1];
+    expect(rotated).toBeTruthy();
+    expect(rotated).not.toBe(flow.csrf);
+    const retry = await SELF.fetch(BASE + "/oauth/authorize", { method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ session: flow.sessionId, csrf_token: rotated, identifier: "BROWSER01",
+        password: account.password, action: "approve" }).toString(), redirect: "manual" });
+    expect(retry.status).toBe(302);
   });
 });
