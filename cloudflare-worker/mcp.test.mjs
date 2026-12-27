@@ -285,6 +285,17 @@ test("Full OAuth 2.1 + PKCE S256 + MCP tools + per-student isolation + revocatio
     return res.json();
   };
 
+  const foreignOrigin = await callWorker(kv, "/mcp", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${tokenJson.access_token}`,
+      "Origin": "https://attacker.example",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 99, method: "tools/list" }),
+  });
+  assert.equal(foreignOrigin.status, 403, "MCP must reject untrusted browser origins");
+
   // 6. Modern stateless discovery and header validation
   const discover = await modernCall("server/discover");
   assert.equal(discover.status, 200);
