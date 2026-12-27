@@ -98,7 +98,7 @@ export class OAuthAtomicState extends DurableObject {
 
   async createAndroidLinkCode(codeHash, cardHash, cardId, expiresAt, now, sessionId = null) {
     if (!codeHash || !/^[A-Za-z0-9_-]{16,64}$/.test(String(cardHash || "")) ||
-        !String(cardId || "").trim() || !Number.isInteger(expiresAt) || expiresAt <= now) {
+        !String(cardId || "").trim() || !Number.isInteger(expiresAt)) {
       throw new TypeError("Invalid Android link code record");
     }
     return this.ctx.storage.transactionSync(() => {
