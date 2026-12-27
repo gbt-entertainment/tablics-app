@@ -89,7 +89,7 @@ export async function handleMcpRoute(request, env, path, method) {
   if (!env.Tablics) return jsonRes({ error: "server_error", error_description: "KV binding Tablics not configured" }, 503);
 
   // Android / Account MCP management routes
-  if (path === "/api/mcp/link-code" && method === "POST") return handleMcpLinkCode(request, env.Tablics);
+  if (path === "/api/mcp/link-code" && method === "POST") return handleMcpLinkCode(request, env);
   if (path === "/api/mcp/tokens" && method === "POST") return handleMcpListTokens(request, env.Tablics);
   if (path === "/api/mcp/tokens/revoke" && method === "POST") return handleMcpRevokeTokens(request, env.Tablics);
 
@@ -181,23 +181,21 @@ async function authenticateBodyAccount(kv, body) {
 }
 
 // POST /api/mcp/link-code — issues a short-lived one-time link code for connecting an account
-async function handleMcpLinkCode(request, kv) {
+async function handleMcpLinkCode(request, env) {
+  const kv = env.Tablics, state = await oauthState(env);
   if (!(await rateLimit(kv, "link_code", clientIp(request), 20, 60))) return jsonRes({ ok: false, error: "too_many_requests" }, 429);
   let body;
   try { body = await request.json(); } catch { return jsonRes({ ok: false, error: "invalid_json" }, 400); }
   const student = await authenticateBodyAccount(kv, body);
   if (!student) return jsonRes({ ok: false, error: "invalid_credentials" }, 401);
 
+  const sessionId = String(body?.sessionId || "").trim() || null;
+  if (sessionId && !SESS_RE.test(sessionId)) return jsonRes({ ok: false, error: "invalid_session" }, 400);
   const code = String(randomInt(100000, 999999));
   const codeHash = await sha256Hex("link:" + code);
   const now = Math.floor(Date.now() / 1000);
-  await kv.put("mcp:link:" + codeHash, JSON.stringify({
-    card_hash: student.cardHash,
-    card_id: student.cardId,
-    created_at: now,
-    expires_at: now + LINK_CODE_TTL,
-  }), { expirationTtl: LINK_CODE_TTL });
-
+  const stored = await state.createAndroidLinkCode(codeHash, student.cardHash, student.cardId, now + LINK_CODE_TTL, now, sessionId);
+  if (!stored) return jsonRes({ ok: false, error: "invalid_session_or_owner" }, 400);
   return jsonRes({ ok: true, linkCode: code, expiresInSec: LINK_CODE_TTL, expiresAt: now + LINK_CODE_TTL });
 }
 
@@ -398,8 +396,15 @@ async function handleAppApprove(request, env) {
   if (body?.linkCode) {
     const lc = String(body.linkCode).replace(/\D/g, "");
     if (lc.length === 6) {
-      const lcHash = await sha256Hex("link:" + lc), lcRec = await kv.get("mcp:link:" + lcHash, "json");
-      if (lcRec && lcRec.expires_at >= now) { student = { cardHash: lcRec.card_hash, cardId: lcRec.card_id }; await kv.delete("mcp:link:" + lcHash); }
+      const lcHash = await sha256Hex("link:" + lc), link = await state.getAndroidLinkCode(lcHash);
+      if (link && link.expires_at >= now && link.consumed_at === null && link.card_hash && link.card_id) {
+        const owner = await kv.get("account:" + link.card_hash, "json");
+        const ownerCardId = owner?.cardId || link.card_hash.slice(0, 8).toUpperCase();
+        if (owner && String(ownerCardId) === String(link.card_id)) {
+          const consumed = await state.consumeAndroidLinkCode(lcHash, sessionId, now);
+          if (consumed) student = { cardHash: consumed.card_hash, cardId: consumed.card_id };
+        }
+      }
     }
   } else student = await authenticateBodyAccount(kv, body);
   if (!student) return jsonRes({ ok: false, error: "invalid_credentials" }, 401);
@@ -447,6 +452,10 @@ async function handleAuthorizePost(request, env, baseUrl) {
   if (!approved) return htmlRes(errorHtml("OAuth-сессия уже использована."), 400);
   return Response.redirect(redir.toString(), 302);
 }
+function isTrustedGeminiPersistentClient(env, clientId) {
+  const configured = String(env?.GEMINI_PERSISTENT_CLIENT_IDS || "");
+  return configured.split(",").map((id) => id.trim()).filter(Boolean).includes(String(clientId || ""));
+}
 async function handleToken(request, env) {
   const kv = env.Tablics, state = await oauthState(env);
   if (!(await rateLimit(kv, "tok", clientIp(request), 40, 60))) return jsonRes({ error: "too_many_requests" }, 429);
@@ -476,8 +485,13 @@ async function handleToken(request, env) {
     const rt = form.get("refresh_token") || ""; if (!rt) return jsonRes({ error: "invalid_request" }, 400);
     const rtHash = await sha256Hex(rt), rec = await kv.get("mcp:rt:" + rtHash, "json");
     if (!rec || rec.exp < now || rec.client_id !== clientId) return jsonRes({ error: "invalid_grant" }, 400);
-    const isGeminiPersistent = /^(google|gemini)$/i.test(String(client.client_name || "").trim());
+    const isGeminiPersistent = isTrustedGeminiPersistentClient(env, clientId);
     if (isGeminiPersistent) {
+      const owner = rec.card_hash ? await kv.get("account:" + rec.card_hash, "json") : null;
+      const ownerCardId = owner?.cardId || (rec.card_hash ? rec.card_hash.slice(0, 8).toUpperCase() : "");
+      if (!rec.card_hash || !rec.card_id || !owner || String(ownerCardId) !== String(rec.card_id)) {
+        return jsonRes({ error: "invalid_grant" }, 400);
+      }
       const at = "tbat_" + randomToken(32), atH = await sha256Hex(at), nextExp = Math.max(now + REFRESH_TTL, rec.exp + 1);
       if (rec.ath) await kv.delete("mcp:at:" + rec.ath);
       await kv.put("mcp:at:" + atH, JSON.stringify({ t: "a", client_id: clientId, card_hash: rec.card_hash, card_id: rec.card_id,
