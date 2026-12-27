@@ -144,7 +144,7 @@ export class OAuthAtomicState extends DurableObject {
     return this.ctx.storage.transactionSync(() => {
       const changed = this.ctx.storage.sql.exec(`DELETE FROM oauth_sessions
         WHERE session_id = ? AND status = ? AND consumed_at IS NOT NULL
-          AND expires_at >= ? RETURNING session_id`, sessionId, expectedStatus, now);
+        RETURNING session_id`, sessionId, expectedStatus);
       return changed.toArray().length === 1;
     });
   }
