@@ -89,13 +89,15 @@ export async function handleMcpRoute(request, env, path, method) {
   if (!env.Tablics) return jsonRes({ error: "server_error", error_description: "KV binding Tablics not configured" }, 503);
 
   // Android / Account MCP management routes
+  if ((path === "/api/mcp/link-code" || path.startsWith("/oauth/")) && !env.OAUTH_ATOMIC_STATE) {
+    return jsonRes({ error: "server_error", error_description: "OAuth Durable Object binding is not configured" }, 503);
+  }
   if (path === "/api/mcp/link-code" && method === "POST") return handleMcpLinkCode(request, env);
   if (path === "/api/mcp/tokens" && method === "POST") return handleMcpListTokens(request, env.Tablics);
   if (path === "/api/mcp/tokens/revoke" && method === "POST") return handleMcpRevokeTokens(request, env.Tablics);
 
   // OAuth 2.1 routes
   if (path === "/oauth/register" && method === "POST") return handleRegister(request, env.Tablics);
-  if (path.startsWith("/oauth/") && !env.OAUTH_ATOMIC_STATE) return jsonRes({ error: "server_error", error_description: "OAuth Durable Object binding is not configured" }, 503);
   if (path === "/oauth/authorize" && method === "GET") return handleAuthorizeGet(request, env, baseUrl);
   if (path === "/oauth/authorize" && method === "POST") return handleAuthorizePost(request, env, baseUrl);
   if (path === "/oauth/app-consent" && method === "GET") return handleAppConsentGet(request, env, baseUrl);
@@ -392,7 +394,7 @@ async function handleAppApprove(request, env) {
     return claimed ? jsonRes({ ok: true, status: "denied", redirectUrl: redir.toString() }) : jsonRes({ ok: false, error: "session_expired_or_used" }, 400);
   }
   if (decision !== "approve") return jsonRes({ ok: false, error: "invalid_decision" }, 400);
-  let student = null;
+  let student = null, androidLinkCodeHash = null;
   if (body?.linkCode) {
     const lc = String(body.linkCode).replace(/\D/g, "");
     if (lc.length === 6) {
@@ -401,8 +403,8 @@ async function handleAppApprove(request, env) {
         const owner = await kv.get("account:" + link.card_hash, "json");
         const ownerCardId = owner?.cardId || link.card_hash.slice(0, 8).toUpperCase();
         if (owner && String(ownerCardId) === String(link.card_id)) {
-          const consumed = await state.consumeAndroidLinkCode(lcHash, sessionId, now);
-          if (consumed) student = { cardHash: consumed.card_hash, cardId: consumed.card_id };
+          student = { cardHash: link.card_hash, cardId: link.card_id };
+          androidLinkCodeHash = lcHash;
         }
       }
     }
@@ -413,7 +415,7 @@ async function handleAppApprove(request, env) {
   const codeRecord = { client_id: sess.client_id, redirect_uri: sess.redirect_uri, code_challenge: sess.code_challenge,
     code_challenge_method: "S256", scopes: sess.scopes, card_hash: student.cardHash, card_id: student.cardId,
     created_at: now, expires_at: now + CODE_TTL };
-  const approved = await state.approveSessionAndCreateCode(sessionId, sess.csrf_token, now, codeHash, codeRecord, redir.toString());
+  const approved = await state.approveSessionAndCreateCode(sessionId, sess.csrf_token, now, codeHash, codeRecord, redir.toString(), androidLinkCodeHash);
   if (!approved) return jsonRes({ ok: false, error: "session_expired_or_used" }, 400);
   return jsonRes({ ok: true, status: "approved", redirectUrl: redir.toString() });
 }
