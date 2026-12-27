@@ -63,7 +63,7 @@ async function seedLinkCodeRecord({ sessionId = null, expiresAt = null } = {}) {
       body: JSON.stringify({ cardHash: owner.cardHash, password: owner.password, ...(sessionId ? { sessionId } : {}) }) });
     expect(response.status).toBe(200);
     const body = await response.json();
-    expect(body.linkCode).toMatch(/^\\d{6}$/);
+    expect(body.linkCode).toMatch(/^\d{6}$/);
     return { ...owner, code: body.linkCode };
   }
   return { ...owner, code };
@@ -88,10 +88,11 @@ async function exchange(clientId, code, redirect, verifier, overrides = {}) {
     code, redirect_uri: overrides.redirect_uri || redirect, code_verifier: overrides.code_verifier || verifier });
 }
 async function tokenFor(client, redirect) {
-  const code = await getCode(client, redirect, await seedLinkCode());
+  const link = await seedLinkCodeRecord();
+  const code = await getCode(client, redirect, link.code);
   const response = await exchange(client.client_id, code.code, redirect, code.verifier);
   expect(response.status).toBe(200);
-  return { response, token: await response.json(), flow: code };
+  return { response, token: await response.json(), flow: { ...code, cardHash: link.cardHash, cardId: link.cardId } };
 }
 async function seedBrowserAccount() {
   const cardHash = "synthetic-browser-student-0001", password = "Synthetic-Password-123!";
