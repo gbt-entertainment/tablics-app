@@ -425,7 +425,9 @@ async function handleAuthorizePost(request, env, baseUrl) {
   }
   if (action === "deny") {
     const ok = await state.claimSession(sessionId, csrfToken, "denied", now, null);
-    return ok ? redirErr(sess.redirect_uri, "access_denied", "Cancelled by user", sess.state) : htmlRes(errorHtml("OAuth-сессия уже использована."), 400);
+    if (!ok) return htmlRes(errorHtml("OAuth-сессия уже использована."), 400);
+    await state.deleteCompletedSession(sessionId, "denied", now);
+    return redirErr(sess.redirect_uri, "access_denied", "Cancelled by user", sess.state);
   }
   const student = await verifyTablicsLogin(kv, identifier, password);
   if (!student) {
