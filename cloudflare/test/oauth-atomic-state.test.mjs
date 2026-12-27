@@ -234,5 +234,4 @@ describe("OAuthAtomicState — SQLite atomicity contract", () => {
   });
 
   it.todo("Existing ChatGPT refresh behavior remains backward-compatible when the DO-backed OAuth flow is integrated");
-  it.todo("End-to-end /oauth/register → /oauth/authorize → /oauth/token uses OAUTH_ATOMIC_STATE");
 });
