@@ -1,6 +1,6 @@
 # Tablics isolated OAuth test environment
 
-This directory runs the existing Worker and MCP module behind a local-only Wrangler entrypoint. OAuth authorization sessions and authorization codes are stored in the SQLite Durable Object; client registrations and access/refresh token records remain in the synthetic local KV namespace.
+This directory runs the actual `cloudflare/worker.js` entrypoint in Wrangler's local Workers runtime. The Worker itself exports `OAuthAtomicState`; the `OAUTH_ATOMIC_STATE` binding and SQLite migration point to that exact class. OAuth sessions, authorization codes, and Android one-time link codes are stored in the SQLite Durable Object; client registrations and access/refresh token records remain in the synthetic local KV namespace.
 
 ## Isolation guarantees
 
@@ -8,8 +8,9 @@ This directory runs the existing Worker and MCP module behind a local-only Wrang
 - Vitest uses Cloudflare's local Workers runtime; no `--remote` flags or Production resource IDs are present.
 - No Production secrets, account IDs, KV namespace IDs, routes, domains, or custom domains are configured.
 - Tests seed only synthetic records in the local test KV.
-- `worker.test.js` delegates requests to the existing `worker.js`; schedule and business logic are not copied.
-- The test-only SQLite Durable Object binding uses the stable name `tablics-oauth-global`.
+- The SQLite Durable Object binding uses the stable name `tablics-oauth-global`.
+- The test config allowlists one synthetic Gemini client ID through `GEMINI_PERSISTENT_CLIENT_IDS`; dynamic clients named `Google` or `Gemini` are not trusted.
+- Android link-code creation is exercised through `/api/mcp/link-code`; approval consumes the code and issues the OAuth authorization code in one SQLite transaction.
 
 Do not run `wrangler deploy` with this config. Do not add a Production KV namespace ID or secrets to this directory.
 
@@ -32,7 +33,9 @@ Use Node.js 22.9+ and npm 11. The dev command uses `wrangler.test.toml` with `--
 - Real HTTP flows through `SELF.fetch`: DCR registration, browser consent/login, Android approval, token exchange, session lookup/status/completion, revoke, and authenticated MCP requests.
 - Wrong PKCE, client ID, redirect URI, expiry, replay, parallel token exchange, and parallel session approval.
 - Browser CSRF rejection and atomic CSRF rotation after failed credentials.
-- ChatGPT refresh-token rotation and Google/Gemini Persistent Linking (same refresh token retained, expiry extended).
+- ChatGPT refresh-token rotation and server-allowlisted Google/Gemini Persistent Linking (same refresh token retained, expiry extended, client and account owner checked).
+- Dynamic clients named `Google` and `Gemini` do not receive Persistent Linking.
+- Android link-code success, expiry, replay, owner mismatch, session binding and parallel consumption through HTTP.
 - MCP `initialize` and `tools/list` after OAuth-issued access tokens.
 - SQLite primitive tests independently verify transaction-level code consumption, session claims, client binding, and refresh-token ownership.
 
@@ -40,5 +43,5 @@ The expired-code HTTP test seeds an already-expired synthetic DO record, then ex
 
 ## Production deployment boundary
 
-The repository's Production Worker configuration is intentionally not changed here. Before deploying this source, the Production Worker must be separately configured with a SQLite Durable Object binding and its migration. Until that separate, explicitly approved deployment/configuration step is completed, OAuth endpoints fail closed if `OAUTH_ATOMIC_STATE` is absent. This branch does not run or authorize a Production migration.
+The repository's Production Worker configuration is intentionally not changed here. Before deploying this source, the Production Worker must be separately configured with a SQLite Durable Object binding and its migration, and `GEMINI_PERSISTENT_CLIENT_IDS` must be set to a comma-separated allowlist of exact trusted Google/Gemini OAuth client IDs. Do not grant this privilege based on `client_name`. Until that separate, explicitly approved deployment/configuration step is completed, OAuth and Android link-code issuance fail closed if `OAUTH_ATOMIC_STATE` is absent. This branch does not run or authorize a Production migration.
 
