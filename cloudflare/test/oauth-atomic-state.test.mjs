@@ -200,7 +200,39 @@ describe("OAuthAtomicState — SQLite atomicity contract", () => {
     )).not.toBeNull();
   });
 
-  it.todo("Gemini Persistent Linking: refresh returns the identical refresh token and extends expiry");
+  it("models Gemini Persistent Linking: same refresh-token hash is retained and expiry is extended", async () => {
+    const stub = state();
+    const tokenHash = await sha256Hex("synthetic-gemini-refresh-token");
+    const originalExpiry = now() + 3600;
+    expect(await stub.storeRefreshToken(
+      tokenHash, "gemini-persistent-client", "synthetic-gemini-student", originalExpiry,
+      { scopes: ["schedule:read"] },
+    )).toBe(true);
+
+    expect(await stub.extendPersistentRefreshToken(
+      tokenHash, "gemini-persistent-client", "synthetic-gemini-student", now(), now() + 86400,
+    )).toBe(true);
+    const refreshed = await stub.getRefreshTokenState(tokenHash);
+    expect(refreshed.token_hash).toBe(tokenHash);
+    expect(refreshed.expires_at).toBeGreaterThan(originalExpiry);
+    expect(refreshed.client_id).toBe("gemini-persistent-client");
+  });
+
+  it("does not extend a refresh token for a different client or student", async () => {
+    const stub = state();
+    const tokenHash = await sha256Hex("synthetic-owned-refresh-token");
+    expect(await stub.storeRefreshToken(
+      tokenHash, "gemini-owner-client", "synthetic-owner-student", now() + 3600,
+    )).toBe(true);
+    expect(await stub.extendPersistentRefreshToken(
+      tokenHash, "chatgpt-other-client", "synthetic-owner-student", now(), now() + 86400,
+    )).toBe(false);
+    expect(await stub.extendPersistentRefreshToken(
+      tokenHash, "gemini-owner-client", "different-student", now(), now() + 86400,
+    )).toBe(false);
+    expect((await stub.getRefreshTokenState(tokenHash)).expires_at).toBeLessThan(now() + 86400);
+  });
+
   it.todo("Existing ChatGPT refresh behavior remains backward-compatible when the DO-backed OAuth flow is integrated");
   it.todo("End-to-end /oauth/register → /oauth/authorize → /oauth/token uses OAUTH_ATOMIC_STATE");
 });
