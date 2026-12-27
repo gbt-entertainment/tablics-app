@@ -19,7 +19,9 @@ From the repository root:
 
 ```sh
 cd cloudflare
-npm install
+# Use Node.js 22.9+ and npm 11
+npm install --global npm@11
+npm install --no-audit --no-fund
 npm test
 npm run dev
 ```
