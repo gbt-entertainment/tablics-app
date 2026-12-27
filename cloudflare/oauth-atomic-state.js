@@ -27,6 +27,14 @@ export class OAuthAtomicState extends DurableObject {
         consumed_at INTEGER,
         completion_url TEXT
       );
+      CREATE TABLE IF NOT EXISTS android_link_codes (
+        code_hash TEXT PRIMARY KEY,
+        card_hash TEXT NOT NULL,
+        card_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        bound_session_id TEXT,
+        consumed_at INTEGER
+      );
       CREATE TABLE IF NOT EXISTS refresh_tokens (
         token_hash TEXT PRIMARY KEY,
         client_id TEXT NOT NULL,
@@ -85,6 +93,85 @@ export class OAuthAtomicState extends DurableObject {
       .exec("SELECT client_id, expires_at, consumed_at FROM authorization_codes WHERE code_hash = ?", codeHash)
       .toArray()[0];
     return row || null;
+  }
+
+
+  async createAndroidLinkCode(codeHash, cardHash, cardId, expiresAt, now, sessionId = null) {
+    if (!codeHash || !/^[A-Za-z0-9_-]{16,64}$/.test(String(cardHash || "")) ||
+        !String(cardId || "").trim() || !Number.isInteger(expiresAt) || expiresAt <= now) {
+      throw new TypeError("Invalid Android link code record");
+    }
+    return this.ctx.storage.transactionSync(() => {
+      if (sessionId) {
+        const session = this.ctx.storage.sql.exec(
+          `SELECT payload_json FROM oauth_sessions
+           WHERE session_id = ? AND status = 'pending' AND expires_at >= ? AND consumed_at IS NULL`,
+          sessionId, now,
+        ).toArray()[0];
+        if (!session) return false;
+        const payload = JSON.parse(session.payload_json);
+        if ((payload.card_hash && payload.card_hash !== cardHash) ||
+            (payload.card_id && payload.card_id !== cardId)) return false;
+      }
+      const inserted = this.ctx.storage.sql.exec(
+        `INSERT INTO android_link_codes
+         (code_hash, card_hash, card_id, expires_at, bound_session_id, consumed_at)
+         VALUES (?, ?, ?, ?, ?, NULL)
+         ON CONFLICT(code_hash) DO NOTHING RETURNING code_hash`,
+        codeHash, cardHash, cardId, expiresAt, sessionId,
+      );
+      return inserted.toArray().length === 1;
+    });
+  }
+
+  async getAndroidLinkCode(codeHash) {
+    const row = this.ctx.storage.sql.exec(
+      `SELECT code_hash, card_hash, card_id, expires_at, bound_session_id, consumed_at
+       FROM android_link_codes WHERE code_hash = ?`,
+      codeHash,
+    ).toArray()[0];
+    return row || null;
+  }
+
+  async consumeAndroidLinkCode(codeHash, sessionId, now) {
+    return this.ctx.storage.transactionSync(() => {
+      const link = this.ctx.storage.sql.exec(
+        `SELECT card_hash, card_id, expires_at, bound_session_id, consumed_at
+         FROM android_link_codes WHERE code_hash = ?`,
+        codeHash,
+      ).toArray()[0];
+      if (!link || link.expires_at < now || link.consumed_at !== null ||
+          (link.bound_session_id && link.bound_session_id !== sessionId)) return null;
+      const session = this.ctx.storage.sql.exec(
+        `SELECT payload_json FROM oauth_sessions
+         WHERE session_id = ? AND status = 'pending' AND expires_at >= ? AND consumed_at IS NULL`,
+        sessionId, now,
+      ).toArray()[0];
+      if (!session || !link.card_hash || !link.card_id) return null;
+      const payload = JSON.parse(session.payload_json);
+      if ((payload.card_hash && payload.card_hash !== link.card_hash) ||
+          (payload.card_id && payload.card_id !== link.card_id)) return null;
+
+      const consumed = this.ctx.storage.sql.exec(
+        `UPDATE android_link_codes
+         SET bound_session_id = ?, consumed_at = ?
+         WHERE code_hash = ? AND expires_at >= ? AND consumed_at IS NULL
+           AND (bound_session_id IS NULL OR bound_session_id = ?)
+         RETURNING code_hash`,
+        sessionId, now, codeHash, now, sessionId,
+      );
+      if (consumed.toArray().length !== 1) return null;
+
+      const nextPayload = { ...payload, card_hash: link.card_hash, card_id: link.card_id };
+      const updated = this.ctx.storage.sql.exec(
+        `UPDATE oauth_sessions SET payload_json = ?
+         WHERE session_id = ? AND status = 'pending' AND expires_at >= ? AND consumed_at IS NULL
+         RETURNING session_id`,
+        JSON.stringify(nextPayload), sessionId, now,
+      );
+      if (updated.toArray().length !== 1) throw new Error("OAuth session binding lost; transaction rolled back");
+      return { card_hash: link.card_hash, card_id: link.card_id, session_id: sessionId };
+    });
   }
 
   async storeRefreshToken(tokenHash, clientId, cardHash, expiresAt, payload = {}) {
@@ -204,7 +291,9 @@ export class OAuthAtomicState extends DurableObject {
       if (sessionPayload.client_id !== codeRecord.client_id ||
           sessionPayload.redirect_uri !== codeRecord.redirect_uri ||
           sessionPayload.code_challenge !== codeRecord.code_challenge ||
-          !Array.isArray(sessionPayload.scopes)) return null;
+          !Array.isArray(sessionPayload.scopes) ||
+          (sessionPayload.card_hash && sessionPayload.card_hash !== codeRecord.card_hash) ||
+          (sessionPayload.card_id && sessionPayload.card_id !== codeRecord.card_id)) return null;
 
       const inserted = this.ctx.storage.sql.exec(
         `INSERT INTO authorization_codes
