@@ -51,7 +51,8 @@ export class OAuthAtomicState extends DurableObject {
       `INSERT INTO authorization_codes
        (code_hash, client_id, redirect_uri, pkce_challenge, expires_at, payload_json, consumed_at)
        VALUES (?, ?, ?, ?, ?, ?, NULL)
-       ON CONFLICT(code_hash) DO NOTHING`,
+       ON CONFLICT(code_hash) DO NOTHING
+       RETURNING code_hash`,
       codeHash,
       record.client_id,
       record.redirect_uri,
@@ -59,7 +60,7 @@ export class OAuthAtomicState extends DurableObject {
       record.expires_at,
       JSON.stringify(record),
     );
-    return result.rowsWritten === 1;
+    return result.toArray().length === 1;
   }
 
   async consumeAuthorizationCode(codeHash, clientId, redirectUri, pkceChallenge, now) {
@@ -72,10 +73,11 @@ export class OAuthAtomicState extends DurableObject {
            AND redirect_uri = ?
            AND pkce_challenge = ?
            AND expires_at >= ?
-           AND consumed_at IS NULL`,
+           AND consumed_at IS NULL
+         RETURNING code_hash`,
         now, codeHash, clientId, redirectUri, pkceChallenge, now,
       );
-      if (changed.rowsWritten !== 1) return null;
+      if (changed.toArray().length !== 1) return null;
       const row = this.ctx.storage.sql
         .exec("SELECT payload_json FROM authorization_codes WHERE code_hash = ?", codeHash)
         .toArray()[0];
@@ -94,20 +96,22 @@ export class OAuthAtomicState extends DurableObject {
     const result = this.ctx.storage.sql.exec(
       `INSERT INTO refresh_tokens (token_hash, client_id, card_hash, expires_at, payload_json)
        VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(token_hash) DO NOTHING`,
+       ON CONFLICT(token_hash) DO NOTHING
+       RETURNING token_hash`,
       tokenHash, clientId, cardHash, expiresAt, JSON.stringify(payload),
     );
-    return result.rowsWritten === 1;
+    return result.toArray().length === 1;
   }
 
   async extendPersistentRefreshToken(tokenHash, clientId, cardHash, now, nextExpiresAt) {
     return this.ctx.storage.transactionSync(() => {
       const changed = this.ctx.storage.sql.exec(
         `UPDATE refresh_tokens SET expires_at = ?
-         WHERE token_hash = ? AND client_id = ? AND card_hash = ? AND expires_at >= ?`,
+         WHERE token_hash = ? AND client_id = ? AND card_hash = ? AND expires_at >= ?
+         RETURNING token_hash`,
         nextExpiresAt, tokenHash, clientId, cardHash, now,
       );
-      return changed.rowsWritten === 1;
+      return changed.toArray().length === 1;
     });
   }
 
@@ -123,10 +127,11 @@ export class OAuthAtomicState extends DurableObject {
       `INSERT INTO oauth_sessions
        (session_id, csrf_token, expires_at, status, payload_json, consumed_at, completion_url)
        VALUES (?, ?, ?, 'pending', ?, NULL, NULL)
-       ON CONFLICT(session_id) DO NOTHING`,
+       ON CONFLICT(session_id) DO NOTHING
+       RETURNING session_id`,
       sessionId, csrfToken, expiresAt, JSON.stringify(payload ?? {}),
     );
-    return result.rowsWritten === 1;
+    return result.toArray().length === 1;
   }
 
   async getSession(sessionId) {
@@ -157,10 +162,11 @@ export class OAuthAtomicState extends DurableObject {
            AND csrf_token = ?
            AND status = 'pending'
            AND expires_at >= ?
-           AND consumed_at IS NULL`,
+           AND consumed_at IS NULL
+         RETURNING session_id`,
         decision, now, completionUrl, sessionId, csrfToken, now,
       );
-      return changed.rowsWritten === 1;
+      return changed.toArray().length === 1;
     });
   }
 
@@ -184,7 +190,8 @@ export class OAuthAtomicState extends DurableObject {
         `INSERT INTO authorization_codes
          (code_hash, client_id, redirect_uri, pkce_challenge, expires_at, payload_json, consumed_at)
          VALUES (?, ?, ?, ?, ?, ?, NULL)
-         ON CONFLICT(code_hash) DO NOTHING`,
+         ON CONFLICT(code_hash) DO NOTHING
+         RETURNING code_hash`,
         codeHash,
         codeRecord.client_id,
         codeRecord.redirect_uri,
@@ -192,16 +199,17 @@ export class OAuthAtomicState extends DurableObject {
         codeRecord.expires_at,
         JSON.stringify(codeRecord),
       );
-      if (inserted.rowsWritten !== 1) return null;
+      if (inserted.toArray().length !== 1) return null;
 
       const changed = this.ctx.storage.sql.exec(
         `UPDATE oauth_sessions
          SET status = 'approved', consumed_at = ?, completion_url = ?
          WHERE session_id = ? AND csrf_token = ?
-           AND status = 'pending' AND expires_at >= ? AND consumed_at IS NULL`,
+           AND status = 'pending' AND expires_at >= ? AND consumed_at IS NULL
+         RETURNING session_id`,
         now, completionUrl, sessionId, csrfToken, now,
       );
-      if (changed.rowsWritten !== 1) {
+      if (changed.toArray().length !== 1) {
         throw new Error("Session claim lost; transaction rolled back");
       }
       return JSON.parse(session.payload_json);
