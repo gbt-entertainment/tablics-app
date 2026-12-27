@@ -233,5 +233,4 @@ describe("OAuthAtomicState — SQLite atomicity contract", () => {
     expect((await stub.getRefreshTokenState(tokenHash)).expires_at).toBeLessThan(now() + 86400);
   });
 
-  it.todo("Existing ChatGPT refresh behavior remains backward-compatible when the DO-backed OAuth flow is integrated");
 });
