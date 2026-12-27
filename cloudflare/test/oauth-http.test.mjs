@@ -244,6 +244,14 @@ describe("OAuth HTTP handlers — SELF.fetch, isolated Worker + SQLite DO", () =
     expect(results.filter(r => r.status >= 400)).toHaveLength(1);
   });
 
+  it("allows only one of two parallel OAuth sessions to consume the same Android link code", async () => {
+    const c = await register(), a = await authorize(c, "https://client.example/callback"), b = await authorize(c, "https://client.example/callback");
+    const linkCode = await seedLinkCode();
+    const results = await Promise.all([appApprove(a.sessionId, linkCode), appApprove(b.sessionId, linkCode)]);
+    expect(results.filter(r => r.status === 200)).toHaveLength(1);
+    expect(results.filter(r => r.status >= 400)).toHaveLength(1);
+  });
+
   it("preserves ChatGPT refresh-token rotation", async () => {
     const c = await register("ChatGPT"), { token } = await tokenFor(c, "https://client.example/callback");
     const response = await post("/oauth/token", { grant_type: "refresh_token", client_id: c.client_id, refresh_token: token.refresh_token });
