@@ -1532,7 +1532,7 @@ async function processMcpMessage(msg, session, kv, protocolVersion = "2025-03-26
       jsonrpc: "2.0", id,
       result: {
         resultType: "complete",
-        supportedVersions: ["2026-07-28"],
+        supportedVersions: SUPPORTED_MCP_PROTOCOLS,
         capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
         instructions: "Tablics provides the authenticated student schedule, homework, school events and profile. All data is private to the connected student account.",
         _meta: { "io.modelcontextprotocol/serverInfo": { name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION } },
