@@ -42,7 +42,7 @@ async function hashAndroidPassword(password) {
   return `PBKDF2_SHA256:${hex(salt)}:${hex(new Uint8Array(bits))}`;
 }
 
-async function seedStudent(kv, { cardId, password, firstName, lessons, schoolEvents = [], classId = "" }) {
+async function seedStudent(kv, { cardId, password, firstName, lessons, schoolEvents = [], classId = "", useAndroidSyncKey = false }) {
   const cleanId = cardId.trim().toUpperCase();
   const cardHash = (await sha256Hex(`tablics:${cleanId}`)).slice(0, 32);
   const passwordHash = await hashAndroidPassword(password);
@@ -57,8 +57,9 @@ async function seedStudent(kv, { cardId, password, firstName, lessons, schoolEve
     languageCode: "ru",
     passwordHash,
   }));
-  await kv.put(`state:card_${cardHash}`, JSON.stringify({
-    key: `card_${cardHash}`,
+  const stateKeyHash = useAndroidSyncKey ? cardHash.slice(0, 16) : cardHash;
+  await kv.put(`state:card_${stateKeyHash}`, JSON.stringify({
+    key: `card_${stateKeyHash}`,
     updatedAtMs: Date.now(),
     data: {
       app: "Tablics",
@@ -128,6 +129,7 @@ test("Full OAuth 2.1 + PKCE S256 + MCP tools + per-student isolation + revocatio
     cardId: "AAAA1111",
     password: "SecretPassword1",
     firstName: "Ali",
+    useAndroidSyncKey: true,
     lessons: [
       { subject: "Математика", teacher: "Иванова", classroom: "204", dayOfWeek: todayIso, startTime: "08:30", endTime: "09:15", homework: "№45–48", isHomeworkDone: false, isControlWork: true, controlWorkTopic: "Квадратные уравнения", weekType: 0 },
       { subject: "Физика", teacher: "Петров", classroom: "301", dayOfWeek: tomorrowIso, startTime: "09:25", endTime: "10:10", homework: "Параграф 12", isHomeworkDone: false, weekType: 0 },
@@ -155,6 +157,14 @@ test("Full OAuth 2.1 + PKCE S256 + MCP tools + per-student isolation + revocatio
   assert.equal(regRes.status, 201);
   const client = await regRes.json();
   assert.ok(client.client_id.startsWith("tab_cli_"));
+
+  // Unknown scopes must not silently expand to every permission.
+  const badScopeReg = await callWorker(kv, "/oauth/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ redirect_uris: ["https://chatgpt.com/connector_platform_oauth_redirect"], scope: "admin:write" }),
+  });
+  assert.equal(badScopeReg.status, 400);
 
   // Reject javascript: redirect URI
   const badReg = await callWorker(kv, "/oauth/register", {
@@ -222,7 +232,7 @@ test("Full OAuth 2.1 + PKCE S256 + MCP tools + per-student isolation + revocatio
   // Re-issue auth code via Card ID + Password for valid token exchange
   const authGet2 = await callWorker(
     kv,
-    `/oauth/authorize?client_id=${encodeURIComponent(client.client_id)}&redirect_uri=${encodeURIComponent(client.redirect_uris[0])}&response_type=code&state=s2&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`
+    `/oauth/authorize?client_id=${encodeURIComponent(client.client_id)}&redirect_uri=${encodeURIComponent(client.redirect_uris[0])}&response_type=code&state=s2&scope=schedule%3Aread+homework%3Aread+events%3Aread&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`
   );
   const csrf2 = (await authGet2.text()).match(/name="csrf" value="([0-9a-f]{32})"/)[1];
   const authPost2 = await callWorker(kv, "/oauth/authorize", {
@@ -253,6 +263,15 @@ test("Full OAuth 2.1 + PKCE S256 + MCP tools + per-student isolation + revocatio
     assert.ok(!rawVal.includes(tokenJson.access_token), "Raw bearer token must never be stored in KV");
   }
 
+  const modernCall = async (method, params = {}, id = 101, extraHeaders = {}) => {
+    const modernParams = { ...params, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "TablicsTest", version: "1.0.0" }, "io.modelcontextprotocol/clientCapabilities": {} } };
+    const headers = { "Content-Type": "application/json", "Authorization": `Bearer ${tokenJson.access_token}`, "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": method, ...extraHeaders };
+    if (method === "tools/call" && params.name) headers["Mcp-Name"] = params.name;
+    if (method === "resources/read" && params.uri) headers["Mcp-Name"] = params.uri;
+    const res = await callWorker(kv, "/mcp", { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id, method, params: modernParams }) });
+    return { status: res.status, body: await res.json() };
+  };
+
   const mcpCall = async (method, params = {}, id = 1) => {
     const res = await callWorker(kv, "/mcp", {
       method: "POST",
@@ -266,13 +285,41 @@ test("Full OAuth 2.1 + PKCE S256 + MCP tools + per-student isolation + revocatio
     return res.json();
   };
 
-  // 6. Initialize & list tools
+  const foreignOrigin = await callWorker(kv, "/mcp", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${tokenJson.access_token}`,
+      "Origin": "https://attacker.example",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 99, method: "tools/list" }),
+  });
+  assert.equal(foreignOrigin.status, 403, "MCP must reject untrusted browser origins");
+
+  // 6. Modern stateless discovery and header validation
+  const discover = await modernCall("server/discover");
+  assert.equal(discover.status, 200);
+  assert.deepEqual(discover.body.result.supportedVersions, ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"]);
+  const modernList = await modernCall("tools/list");
+  assert.equal(modernList.status, 200);
+  assert.equal(modernList.body.result.resultType, "complete");
+  const badModernHeader = await modernCall("tools/list", {}, 102, { "Mcp-Method": "resources/list" });
+  assert.equal(badModernHeader.status, 400);
+  assert.equal(badModernHeader.body.error.code, -32020);
+  const missingModernResource = await modernCall("resources/read", { uri: "tablics://missing" }, 103);
+  assert.equal(missingModernResource.status, 200);
+  assert.equal(missingModernResource.body.error.code, -32602);
+
+  // 7. Legacy initialize remains supported for older ChatGPT MCP clients.
   const init = await mcpCall("initialize", { protocolVersion: "2025-03-26" });
   assert.equal(init.result.serverInfo.name, "tablics-mcp");
   const list = await mcpCall("tools/list");
   assert.equal(list.result.tools.length, 7);
 
   // 7. Homework fuzzy matching ("математике" -> "Математика"), strictly Ali's data (no Leyla's "История"!)
+  const profileWithoutScope = await mcpCall("tools/call", { name: "get_student_profile", arguments: {} });
+  assert.equal(profileWithoutScope.error.code, -32003, "Profile data must require profile:read");
+
   const hwAll = await mcpCall("tools/call", { name: "get_homework", arguments: {} });
   assert.equal(hwAll.result.structuredContent.totalCount, 2);
   const hwAllText = JSON.stringify(hwAll.result);
