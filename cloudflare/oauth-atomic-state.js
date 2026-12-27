@@ -1,14 +1,9 @@
 import { DurableObject } from "cloudflare:workers";
 
 /**
- * Test-environment primitive for OAuth one-time state.
- *
- * All state is stored in this SQLite-backed Durable Object. Callers must pass
- * SHA-256 hashes for authorization codes (never raw codes). Each operation that
- * changes a code/session is a synchronous SQLite transaction.
- *
- * This class is NOT yet connected to handleToken/handleAuthorizePost/
- * handleAppApprove in mcp-module.js. It is an isolated testable foundation.
+ * SQLite-backed, globally serialized OAuth authorization state.
+ * Callers pass SHA-256 hashes for authorization codes; raw codes are never persisted.
+ * Session claims, CSRF rotation, code issuance and code consumption are transactional.
  */
 export class OAuthAtomicState extends DurableObject {
   constructor(ctx, env) {
@@ -123,15 +118,35 @@ export class OAuthAtomicState extends DurableObject {
   }
 
   async createSession(sessionId, csrfToken, expiresAt, payload) {
-    const result = this.ctx.storage.sql.exec(
-      `INSERT INTO oauth_sessions
-       (session_id, csrf_token, expires_at, status, payload_json, consumed_at, completion_url)
-       VALUES (?, ?, ?, 'pending', ?, NULL, NULL)
-       ON CONFLICT(session_id) DO NOTHING
-       RETURNING session_id`,
-      sessionId, csrfToken, expiresAt, JSON.stringify(payload ?? {}),
-    );
-    return result.toArray().length === 1;
+    return this.ctx.storage.transactionSync(() => {
+      const result = this.ctx.storage.sql.exec(`INSERT INTO oauth_sessions
+        (session_id, csrf_token, expires_at, status, payload_json, consumed_at, completion_url)
+        VALUES (?, ?, ?, 'pending', ?, NULL, NULL)
+        ON CONFLICT(session_id) DO NOTHING RETURNING session_id`,
+        sessionId, csrfToken, expiresAt, JSON.stringify(payload ?? {}));
+      return result.toArray().length === 1;
+    });
+  }
+
+  async rotateSessionCsrf(sessionId, expectedCsrf, nextCsrf, now) {
+    return this.ctx.storage.transactionSync(() => {
+      const changed = this.ctx.storage.sql.exec(`UPDATE oauth_sessions
+        SET csrf_token = ?
+        WHERE session_id = ? AND csrf_token = ? AND status = 'pending'
+          AND expires_at >= ? AND consumed_at IS NULL
+        RETURNING session_id`, nextCsrf, sessionId, expectedCsrf, now);
+      return changed.toArray().length === 1;
+    });
+  }
+
+  async deleteCompletedSession(sessionId, expectedStatus, now) {
+    if (expectedStatus !== "approved" && expectedStatus !== "denied") return false;
+    return this.ctx.storage.transactionSync(() => {
+      const changed = this.ctx.storage.sql.exec(`DELETE FROM oauth_sessions
+        WHERE session_id = ? AND status = ? AND consumed_at IS NOT NULL
+          AND expires_at >= ? RETURNING session_id`, sessionId, expectedStatus, now);
+      return changed.toArray().length === 1;
+    });
   }
 
   async getSession(sessionId) {
@@ -185,6 +200,11 @@ export class OAuthAtomicState extends DurableObject {
         )
         .toArray()[0];
       if (!session) return null;
+      const sessionPayload = JSON.parse(session.payload_json);
+      if (sessionPayload.client_id !== codeRecord.client_id ||
+          sessionPayload.redirect_uri !== codeRecord.redirect_uri ||
+          sessionPayload.code_challenge !== codeRecord.code_challenge ||
+          !Array.isArray(sessionPayload.scopes)) return null;
 
       const inserted = this.ctx.storage.sql.exec(
         `INSERT INTO authorization_codes
@@ -212,7 +232,7 @@ export class OAuthAtomicState extends DurableObject {
       if (changed.toArray().length !== 1) {
         throw new Error("Session claim lost; transaction rolled back");
       }
-      return JSON.parse(session.payload_json);
+      return sessionPayload;
     });
   }
 }
