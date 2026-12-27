@@ -263,6 +263,15 @@ test("Full OAuth 2.1 + PKCE S256 + MCP tools + per-student isolation + revocatio
     assert.ok(!rawVal.includes(tokenJson.access_token), "Raw bearer token must never be stored in KV");
   }
 
+  const modernCall = async (method, params = {}, id = 101, extraHeaders = {}) => {
+    const modernParams = { ...params, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "TablicsTest", version: "1.0.0" }, "io.modelcontextprotocol/clientCapabilities": {} } };
+    const headers = { "Content-Type": "application/json", "Authorization": `Bearer ${tokenJson.access_token}`, "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": method, ...extraHeaders };
+    if (method === "tools/call" && params.name) headers["Mcp-Name"] = params.name;
+    if (method === "resources/read" && params.uri) headers["Mcp-Name"] = params.uri;
+    const res = await callWorker(kv, "/mcp", { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id, method, params: modernParams }) });
+    return { status: res.status, body: await res.json() };
+  };
+
   const mcpCall = async (method, params = {}, id = 1) => {
     const res = await callWorker(kv, "/mcp", {
       method: "POST",
@@ -276,7 +285,18 @@ test("Full OAuth 2.1 + PKCE S256 + MCP tools + per-student isolation + revocatio
     return res.json();
   };
 
-  // 6. Initialize & list tools
+  // 6. Modern stateless discovery and header validation
+  const discover = await modernCall("server/discover");
+  assert.equal(discover.status, 200);
+  assert.deepEqual(discover.body.result.supportedVersions, ["2026-07-28"]);
+  const modernList = await modernCall("tools/list");
+  assert.equal(modernList.status, 200);
+  assert.equal(modernList.body.result.resultType, "complete");
+  const badModernHeader = await modernCall("tools/list", {}, 102, { "Mcp-Method": "resources/list" });
+  assert.equal(badModernHeader.status, 400);
+  assert.equal(badModernHeader.body.error.code, -32020);
+
+  // 7. Legacy initialize remains supported for older ChatGPT MCP clients.
   const init = await mcpCall("initialize", { protocolVersion: "2025-03-26" });
   assert.equal(init.result.serverInfo.name, "tablics-mcp");
   const list = await mcpCall("tools/list");
