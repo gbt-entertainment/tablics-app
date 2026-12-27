@@ -31,7 +31,7 @@ const MAX_EVENTS = 400;
 const SCHOOL_TIMEZONE = "Asia/Baku";
 const MCP_SERVER_NAME = "tablics-mcp";
 const MCP_SERVER_VERSION = "1.0.0";
-const SUPPORTED_MCP_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+const SUPPORTED_MCP_PROTOCOLS = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"];
 const MCP_SCOPES = ["schedule:read", "homework:read", "events:read", "profile:read"];
 const MCP_TOKEN_TTL_SEC = 30 * 24 * 60 * 60; // 30 days
 const MCP_AUTH_CODE_TTL_SEC = 300; // 5 minutes
@@ -160,7 +160,7 @@ export default {
 
     // 4c. MCP Streamable HTTP Endpoint (authenticated via Bearer token)
     if (path === "/mcp") {
-      if (method === "POST") return handleMcpPost(request, kv, origin);
+      if (method === "POST") return handleMcpPost(request, kv, origin, env.MCP_ALLOWED_ORIGINS || "");
       if (method === "GET") {
         return secureJson({ ok: false, error: "Use HTTP POST for MCP JSON-RPC requests." }, 405, { "Allow": "POST, OPTIONS" });
       }
@@ -1459,7 +1459,14 @@ async function handleMcpRevokeTokens(request, kv) {
 
 // --- MCP Streamable HTTP JSON-RPC Server ---
 
-async function handleMcpPost(request, kv, origin) {
+async function handleMcpPost(request, kv, origin, configuredOrigins = "") {
+  const requestOrigin = request.headers.get("Origin");
+  if (requestOrigin) {
+    const allowedOrigins = new Set([origin, ...String(configuredOrigins).split(",").map((v) => v.trim()).filter(Boolean)]);
+    if (!allowedOrigins.has(requestOrigin)) {
+      return secureJson({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "Forbidden Origin" } }, 403);
+    }
+  }
   const session = await authenticateBearerRequest(request, kv);
   if (!session) {
     return secureJson(
@@ -1485,24 +1492,31 @@ async function handleMcpPost(request, kv, origin) {
     return secureJson({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
   }
 
+  const protocolHeader = request.headers.get("MCP-Protocol-Version") || "";
+  const messageMeta = !Array.isArray(payload) && payload?.params && typeof payload.params === "object" ? payload.params._meta : null;
+  const metaVersion = String(messageMeta?.["io.modelcontextprotocol/protocolVersion"] || "");
+  const protocolVersion = protocolHeader || "2025-03-26";
+  const protocolError = validateMcpHttpRequest(request, payload, protocolVersion, metaVersion);
+  if (protocolError) return secureJson(protocolError.body, protocolError.status);
+
   if (Array.isArray(payload)) {
     const responses = [];
     for (const msg of payload) {
-      const r = await processMcpMessage(msg, session, kv);
+      const r = await processMcpMessage(msg, session, kv, protocolVersion);
       if (r !== null) responses.push(r);
     }
     if (responses.length === 0) return new Response(null, { status: 202, headers: { "Cache-Control": "no-store" } });
     return secureJson(responses, 200);
   }
 
-  const single = await processMcpMessage(payload, session, kv);
+  const single = await processMcpMessage(payload, session, kv, protocolVersion);
   if (single === null) {
     return new Response(null, { status: 202, headers: { "Cache-Control": "no-store" } });
   }
   return secureJson(single, 200);
 }
 
-async function processMcpMessage(msg, session, kv) {
+async function processMcpMessage(msg, session, kv, protocolVersion = "2025-03-26") {
   if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
     return { jsonrpc: "2.0", id: msg?.id ?? null, error: { code: -32600, message: "Invalid Request" } };
   }
@@ -1513,10 +1527,24 @@ async function processMcpMessage(msg, session, kv) {
   if (msg.method === "notifications/initialized" || msg.method === "notifications/cancelled") {
     return null;
   }
-  if (msg.method === "ping") {
+  if (msg.method === "server/discover") {
+    return {
+      jsonrpc: "2.0", id,
+      result: {
+        resultType: "complete",
+        supportedVersions: ["2026-07-28"],
+        capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
+        instructions: "Tablics provides the authenticated student schedule, homework, school events and profile. All data is private to the connected student account.",
+        _meta: { "io.modelcontextprotocol/serverInfo": { name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION } },
+        ttlMs: 0,
+        cacheScope: "private",
+      },
+    };
+  }
+  if (msg.method === "ping" && protocolVersion !== "2026-07-28") {
     return { jsonrpc: "2.0", id, result: {} };
   }
-  if (msg.method === "initialize") {
+  if (msg.method === "initialize" && protocolVersion !== "2026-07-28") {
     const requested = String(params.protocolVersion || "");
     const protocolVersion = SUPPORTED_MCP_PROTOCOLS.includes(requested) ? requested : "2025-03-26";
     return {
@@ -1541,7 +1569,7 @@ async function processMcpMessage(msg, session, kv) {
     };
   }
   if (msg.method === "tools/list") {
-    return { jsonrpc: "2.0", id, result: { tools: getMcpToolsDefinition() } };
+    return { jsonrpc: "2.0", id, result: { resultType: "complete", tools: getMcpToolsDefinition(), ttlMs: 0, cacheScope: "private" } };
   }
   if (msg.method === "tools/call") {
     const toolName = String(params.name || "");
@@ -1552,7 +1580,7 @@ async function processMcpMessage(msg, session, kv) {
     try {
       const studentData = await loadStudentContext(session.cardHash, kv);
       const result = executeMcpTool(toolName, args, studentData, new Date());
-      return { jsonrpc: "2.0", id, result };
+      return { jsonrpc: "2.0", id, result: { resultType: "complete", ...result } };
     } catch (err) {
       return {
         jsonrpc: "2.0",
@@ -1569,6 +1597,9 @@ async function processMcpMessage(msg, session, kv) {
       jsonrpc: "2.0",
       id,
       result: {
+        resultType: "complete",
+        ttlMs: 0,
+        cacheScope: "private",
         resources: [
           { uri: "tablics://schedule/week", name: "Weekly Schedule (Asia/Baku)", mimeType: "application/json" },
           { uri: "tablics://homework/active", name: "Active Homework", mimeType: "application/json" },
@@ -1598,13 +1629,48 @@ async function processMcpMessage(msg, session, kv) {
     return {
       jsonrpc: "2.0",
       id,
-      result: { contents: [{ uri, mimeType: "application/json", text: JSON.stringify(data, null, 2) }] },
+      result: { resultType: "complete", ttlMs: 0, cacheScope: "private", contents: [{ uri, mimeType: "application/json", text: JSON.stringify(data, null, 2) }] },
     };
   }
 
   return hasId
     ? { jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${msg.method}` } }
     : null;
+}
+
+function decodeMcpHeaderValue(raw) {
+  const value = String(raw || "");
+  if (!value.startsWith("=?base64?") || !value.endsWith("?=")) return value;
+  try {
+    const binary = atob(value.slice(9, -2));
+    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function validateMcpHttpRequest(request, payload, protocolVersion, metaVersion) {
+  const supported = SUPPORTED_MCP_PROTOCOLS.includes(protocolVersion);
+  if (!supported) {
+    return { status: 400, body: { jsonrpc: "2.0", id: payload?.id ?? null, error: { code: -32022, message: "Unsupported protocol version", data: { supported: SUPPORTED_MCP_PROTOCOLS } } } };
+  }
+  if (protocolVersion !== "2026-07-28") return null;
+  if (Array.isArray(payload)) {
+    return { status: 400, body: { jsonrpc: "2.0", id: null, error: { code: -32020, message: "Batch requests are not supported by protocol 2026-07-28" } } };
+  }
+  const methodHeader = request.headers.get("Mcp-Method");
+  const nameHeader = request.headers.get("Mcp-Name");
+  const expectedName = payload?.method === "tools/call" ? payload?.params?.name
+    : payload?.method === "resources/read" ? payload?.params?.uri : null;
+  const decodedName = nameHeader === null ? null : decodeMcpHeaderValue(nameHeader);
+  const mismatch = !metaVersion || metaVersion !== protocolVersion || methodHeader !== payload?.method ||
+    (expectedName !== null && (decodedName === null || decodedName !== String(expectedName))) ||
+    (expectedName === null && nameHeader !== null);
+  if (mismatch) {
+    return { status: 400, body: { jsonrpc: "2.0", id: payload?.id ?? null, error: { code: -32020, message: "MCP HTTP headers do not match request metadata" } } };
+  }
+  return null;
 }
 
 function getMcpToolScope(name) {
