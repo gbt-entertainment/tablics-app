@@ -30,7 +30,7 @@ async function register(clientName = "ChatGPT", redirect = "https://client.examp
 }
 async function authorize(client, redirect, verifier = random("verifier-0123456789-")) {
   const params = new URLSearchParams({ response_type: "code", client_id: client.client_id, redirect_uri: redirect,
-    code_challenge: await challenge(verifier), code_challenge_method: "S256", state: random("state-"), scope: "schedule:read homework:read" });
+    code_challenge: await challenge(verifier), code_challenge_method: "S256", state: random("state-"), scope: "schedule:read homework:read events:read profile:read" });
   const response = await SELF.fetch(BASE + "/oauth/authorize?" + params.toString());
   expect(response.status).toBe(200);
   const html = await response.text();
