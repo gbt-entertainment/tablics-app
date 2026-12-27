@@ -1,15 +1,15 @@
 # Tablics isolated OAuth test environment
 
-This directory runs the existing `worker.js` and `mcp-module.js` behind a local-only Wrangler entrypoint. The schedule/business logic is not copied or reimplemented.
+This directory runs the existing Worker and MCP module behind a local-only Wrangler entrypoint. OAuth authorization sessions and authorization codes are stored in the SQLite Durable Object; client registrations and access/refresh token records remain in the synthetic local KV namespace.
 
 ## Isolation guarantees
 
-- `wrangler.test.toml` uses a distinct Worker name and synthetic local KV namespace IDs.
+- `wrangler.test.toml` uses a separate Worker name and synthetic local KV namespace IDs.
 - Vitest uses Cloudflare's local Workers runtime; no `--remote` flags or Production resource IDs are present.
 - No Production secrets, account IDs, KV namespace IDs, routes, domains, or custom domains are configured.
-- The test KV is seeded only with synthetic records in test code.
-- `worker.test.js` delegates application requests to the existing `worker.js`.
-- The SQLite Durable Object binding exists only in this local test config.
+- Tests seed only synthetic records in the local test KV.
+- `worker.test.js` delegates requests to the existing `worker.js`; schedule and business logic are not copied.
+- The test-only SQLite Durable Object binding uses the stable name `tablics-oauth-global`.
 
 Do not run `wrangler deploy` with this config. Do not add a Production KV namespace ID or secrets to this directory.
 
@@ -19,44 +19,26 @@ From the repository root:
 
 ```sh
 cd cloudflare
-# Use Node.js 22.9+ and npm 11
 npm install --global npm@11
 npm install --no-audit --no-fund
 npm test
 npm run dev
 ```
 
-The dev command uses `wrangler.test.toml` and `--local`. It starts a local Worker only. Stop it with Ctrl+C.
+Use Node.js 22.9+ and npm 11. The dev command uses `wrangler.test.toml` with `--local`; stop it with Ctrl+C.
 
-To run only the Durable Object tests:
+## Coverage
 
-```sh
-npx vitest run --config vitest.config.js test/oauth-atomic-state.test.mjs
-```
+- Real HTTP flows through `SELF.fetch`: DCR registration, browser consent/login, Android approval, token exchange, session lookup/status/completion, revoke, and authenticated MCP requests.
+- Wrong PKCE, client ID, redirect URI, expiry, replay, parallel token exchange, and parallel session approval.
+- Browser CSRF rejection and atomic CSRF rotation after failed credentials.
+- ChatGPT refresh-token rotation and Google/Gemini Persistent Linking (same refresh token retained, expiry extended).
+- MCP `initialize` and `tools/list` after OAuth-issued access tokens.
+- SQLite primitive tests independently verify transaction-level code consumption, session claims, client binding, and refresh-token ownership.
 
-To run only MCP smoke tests:
+The expired-code HTTP test seeds an already-expired synthetic DO record, then exercises the real `/oauth/token` HTTP handler. The token exchange itself is not a direct DO-method test.
 
-```sh
-npx vitest run --config vitest.config.js test/mcp-worker.test.mjs
-```
+## Production deployment boundary
 
-## What is covered now
+The repository's Production Worker configuration is intentionally not changed here. Before deploying this source, the Production Worker must be separately configured with a SQLite Durable Object binding and its migration. Until that separate, explicitly approved deployment/configuration step is completed, OAuth endpoints fail closed if `OAUTH_ATOMIC_STATE` is absent. This branch does not run or authorize a Production migration.
 
-- ChatGPT-shaped and Gemini-shaped synthetic client state in the SQLite Durable Object.
-- PKCE S256 challenge binding.
-- Invalid PKCE, client ID, redirect URI and expiry do not consume a code.
-- One-time code consumption and parallel exchange (exactly one winner).
-- One-time/parallel session confirmation.
-- Isolation between synthetic client IDs.
-- MCP `initialize` and `tools/list` against the existing Worker.
-
-## Deliberate gaps (not represented as passing)
-
-The current `mcp-module.js` still uses `env.Tablics` KV directly for OAuth codes, sessions and refresh tokens. This stage does not silently claim those handlers now use the Durable Object. The following tests are TODO until the OAuth handlers are explicitly integrated and fixed:
-
-- Gemini refresh-token Persistent Linking.
-- Existing ChatGPT refresh behavior under the new integration.
-- End-to-end OAuth register/authorize/token flow through the Durable Object.
-- Real schedule retrieval through MCP (requires synthetic account/password/schedule fixtures matching the current account schema).
-
-The next stage should integrate the tested DO transaction methods into the existing OAuth handlers without copying or changing schedule logic.
