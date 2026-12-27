@@ -306,6 +306,9 @@ test("Full OAuth 2.1 + PKCE S256 + MCP tools + per-student isolation + revocatio
   const badModernHeader = await modernCall("tools/list", {}, 102, { "Mcp-Method": "resources/list" });
   assert.equal(badModernHeader.status, 400);
   assert.equal(badModernHeader.body.error.code, -32020);
+  const missingModernResource = await modernCall("resources/read", { uri: "tablics://missing" }, 103);
+  assert.equal(missingModernResource.status, 200);
+  assert.equal(missingModernResource.body.error.code, -32602);
 
   // 7. Legacy initialize remains supported for older ChatGPT MCP clients.
   const init = await mcpCall("initialize", { protocolVersion: "2025-03-26" });
