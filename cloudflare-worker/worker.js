@@ -32,7 +32,7 @@ const SCHOOL_TIMEZONE = "Asia/Baku";
 const MCP_SERVER_NAME = "tablics-mcp";
 const MCP_SERVER_VERSION = "1.0.0";
 const SUPPORTED_MCP_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const MCP_SCOPES = ["schedule:read", "homework:read", "events:read"];
+const MCP_SCOPES = ["schedule:read", "homework:read", "events:read", "profile:read"];
 const MCP_TOKEN_TTL_SEC = 30 * 24 * 60 * 60; // 30 days
 const MCP_AUTH_CODE_TTL_SEC = 300; // 5 minutes
 const MCP_LINK_CODE_TTL_SEC = 600; // 10 minutes
@@ -990,10 +990,13 @@ function isAllowedRedirectUri(raw) {
   }
 }
 
-function normalizeScope(raw) {
+function normalizeScope(raw, fallback = MCP_SCOPES) {
   const requested = String(raw || "").split(/\s+/).map((s) => s.trim()).filter(Boolean);
-  const valid = requested.filter((s) => MCP_SCOPES.includes(s));
-  return (valid.length > 0 ? [...new Set(valid)] : MCP_SCOPES).join(" ");
+  if (requested.length === 0) return [...new Set(fallback)].join(" ");
+  const uniqueRequested = [...new Set(requested)];
+  const valid = uniqueRequested.filter((s) => MCP_SCOPES.includes(s));
+  if (valid.length !== uniqueRequested.length) return "";
+  return valid.join(" ");
 }
 
 async function parseBodyParams(request) {
@@ -1085,6 +1088,8 @@ async function handleOAuthRegister(request, kv) {
   }
   const clientId = `tab_cli_${randomHex(12)}`;
   const clientName = String(body.client_name || "ChatGPT").trim().slice(0, 80) || "ChatGPT";
+  const clientScope = normalizeScope(body.scope);
+  if (!clientScope) return secureJson({ error: "invalid_scope", error_description: "Unsupported OAuth scope" }, 400);
   const record = {
     client_id: clientId,
     client_name: clientName,
@@ -1092,7 +1097,7 @@ async function handleOAuthRegister(request, kv) {
     grant_types: ["authorization_code"],
     response_types: ["code"],
     token_endpoint_auth_method: "none",
-    scope: normalizeScope(body.scope),
+    scope: clientScope,
     createdAtMs: Date.now(),
   };
   await kv.put(`oauth_client:${clientId}`, JSON.stringify(record), { expirationTtl: MCP_CLIENT_TTL_SEC });
@@ -1122,7 +1127,7 @@ async function handleOAuthAuthorizeGet(url, kv, origin) {
   const redirectUri = url.searchParams.get("redirect_uri") || "";
   const responseType = url.searchParams.get("response_type") || "";
   const state = url.searchParams.get("state") || "";
-  const scope = normalizeScope(url.searchParams.get("scope"));
+  const requestedScope = url.searchParams.get("scope");
   const codeChallenge = url.searchParams.get("code_challenge") || "";
   const codeChallengeMethod = url.searchParams.get("code_challenge_method") || "";
 
@@ -1135,6 +1140,11 @@ async function handleOAuthAuthorizeGet(url, kv, origin) {
   const resolved = await resolveOAuthClient(clientId, redirectUri, kv);
   if (!resolved.ok) {
     return secureHtml(renderOAuthErrorPage(resolved.error), 400);
+  }
+  const clientScopes = String(resolved.client.scope || MCP_SCOPES.join(" ")).split(/\s+/).filter(Boolean);
+  const scope = normalizeScope(requestedScope, clientScopes);
+  if (!scope || scope.split(" ").some((item) => !clientScopes.includes(item))) {
+    return secureHtml(renderOAuthErrorPage("Requested scope is not allowed for this OAuth client."), 400);
   }
 
   const csrfToken = randomHex(16);
@@ -1536,6 +1546,9 @@ async function processMcpMessage(msg, session, kv) {
   if (msg.method === "tools/call") {
     const toolName = String(params.name || "");
     const args = params.arguments && typeof params.arguments === "object" ? params.arguments : {};
+    const requiredScope = getMcpToolScope(toolName);
+    if (!requiredScope) return { jsonrpc: "2.0", id, error: { code: -32601, message: "Tool not found: " + toolName } };
+    if (!hasMcpScope(session, requiredScope)) return { jsonrpc: "2.0", id, error: { code: -32003, message: "Insufficient scope: " + requiredScope } };
     try {
       const studentData = await loadStudentContext(session.cardHash, kv);
       const result = executeMcpTool(toolName, args, studentData, new Date());
@@ -1566,6 +1579,11 @@ async function processMcpMessage(msg, session, kv) {
   }
   if (msg.method === "resources/read") {
     const uri = String(params.uri || "");
+    const requiredScope = uri === "tablics://schedule/week" ? "schedule:read"
+      : uri === "tablics://homework/active" ? "homework:read"
+      : uri === "tablics://events/upcoming" ? "events:read" : "";
+    if (!requiredScope) return { jsonrpc: "2.0", id, error: { code: -32002, message: "Resource not found" } };
+    if (!hasMcpScope(session, requiredScope)) return { jsonrpc: "2.0", id, error: { code: -32003, message: "Insufficient scope: " + requiredScope } };
     const studentData = await loadStudentContext(session.cardHash, kv);
     let data = null;
     if (uri === "tablics://schedule/week") {
@@ -1587,6 +1605,18 @@ async function processMcpMessage(msg, session, kv) {
   return hasId
     ? { jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${msg.method}` } }
     : null;
+}
+
+function getMcpToolScope(name) {
+  if (["get_schedule_today_tomorrow", "get_schedule_for_date", "get_week_schedule", "get_next_lesson"].includes(name)) return "schedule:read";
+  if (name === "get_homework") return "homework:read";
+  if (name === "get_school_events") return "events:read";
+  if (name === "get_student_profile") return "profile:read";
+  return "";
+}
+
+function hasMcpScope(session, requiredScope) {
+  return String(session?.scope || "").split(/\s+/).filter(Boolean).includes(requiredScope);
 }
 
 function getMcpToolsDefinition() {
@@ -1676,11 +1706,16 @@ function getMcpToolsDefinition() {
 // --- Load Real Student Data from Cloudflare KV ---
 
 async function loadStudentContext(cardHash, kv) {
-  const [accountRaw, stateRaw, bindingRaw] = await Promise.all([
+  // Android WorkerKvSyncClient uses the first 16 hex characters of this digest.
+  // OAuth cardHash is 32 characters, so support both persisted key formats.
+  const shortCardHash = String(cardHash || "").slice(0, 16);
+  const [accountRaw, fullStateRaw, shortStateRaw, bindingRaw] = await Promise.all([
     kv.get(`account:${cardHash}`, "json"),
     kv.get(`state:card_${cardHash}`, "json"),
+    shortCardHash && shortCardHash !== cardHash ? kv.get(`state:card_${shortCardHash}`, "json") : Promise.resolve(null),
     kv.get(`binding:${cardHash}`, "json"),
   ]);
+  const stateRaw = fullStateRaw || shortStateRaw;
 
   const state = stateRaw && typeof stateRaw === "object"
     ? (Object.prototype.hasOwnProperty.call(stateRaw, "data") && stateRaw.data && typeof stateRaw.data === "object" ? stateRaw.data : stateRaw)
