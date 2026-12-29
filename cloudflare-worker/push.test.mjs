@@ -95,7 +95,7 @@ test("broadcast rejects malformed link before attempting FCM delivery", async ()
   assert.match((await res.json()).error, /HTTPS/);
 });
 
-test("broadcast does not send if FCM service account is not configured", async () => {
+test("broadcast stores announcement without an FCM service account", async () => {
   const kv = createMockKv();
   const cardId = "ADMIN123";
   const password = "StrongPassword1";
@@ -103,6 +103,24 @@ test("broadcast does not send if FCM service account is not configured", async (
   const res = await callWorker(kv, "/api/push/broadcast", {
     cardId, password, title: "Update", body: "Hello",
   }, { TABLICS_ADMIN_CARD_HASH: cardHash });
-  assert.equal(res.status, 503);
-  assert.match((await res.json()).error, /FCM service account/);
+  assert.equal(res.status, 200);
+  const result = await res.json();
+  assert.equal(result.ok, true);
+  assert.equal(result.delivery, "polling");
+  assert.equal((await kv.get(`push:broadcast:${result.id}`, "json")).body, "Hello");
+});
+
+test("public polling endpoint returns only announcements newer than cursor", async () => {
+  const kv = createMockKv();
+  const oldItem = { id: "old", title: "Old", body: "Old body", sentAtMs: 100 };
+  const newItem = { id: "new", title: "New", body: "New body", sentAtMs: 200, url: "" };
+  await kv.put("push:broadcast:old", JSON.stringify(oldItem));
+  await kv.put("push:broadcast:new", JSON.stringify(newItem));
+  await kv.put("push:broadcast:index", JSON.stringify([
+    { id: "new", sentAtMs: 200 }, { id: "old", sentAtMs: 100 },
+  ]));
+  const res = await worker.fetch(new Request("https://tablics.example/api/push/updates?since=100"), { Tablics: kv });
+  assert.equal(res.status, 200);
+  const result = await res.json();
+  assert.deepEqual(result.updates.map((item) => item.id), ["new"]);
 });
