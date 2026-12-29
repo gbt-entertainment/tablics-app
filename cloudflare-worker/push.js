@@ -13,8 +13,7 @@ export async function handlePushBroadcast(request, env) {
   const auth = await authenticatePushAdmin(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
 
-  const body = await readJson(request);
-  if (!body || typeof body !== "object") return json({ ok: false, error: "Invalid JSON" }, 400);
+  const body = auth.body;
 
   const title = String(body.title || "").trim();
   const messageBody = String(body.body || "").trim();
@@ -131,7 +130,7 @@ async function authenticatePushAdmin(request, env) {
   }
 
   await kv.delete(rateKey);
-  return { ok: true, cardHash };
+  return { ok: true, cardHash, body };
 }
 
 async function recordPushAuthFailure(key, previous, kv) {
