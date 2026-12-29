@@ -25,6 +25,8 @@ object NotificationHelper {
     const val HOMEWORK_CHANNEL_ID = "tablics_homework_channel"
     const val HOMEWORK_CHANNEL_NAME = "Напоминания о домашнем задании"
 
+    const val BROADCAST_CHANNEL_ID = "tablics_broadcast_channel"
+
     const val HOMEWORK_ALARM_REQ_CODE = 7777
     const val DAILY_3AM_ALARM_REQ_CODE = 3000
 
@@ -52,8 +54,55 @@ object NotificationHelper {
                 enableVibration(true)
             }
             manager.createNotificationChannel(hwChannel)
+
+            val broadcastChannel = NotificationChannel(
+                BROADCAST_CHANNEL_ID,
+                "Объявления Tablics",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Важные объявления и сообщения от администрации Tablics"
+                enableVibration(true)
+            }
+            manager.createNotificationChannel(broadcastChannel)
         }
         LessonLiveTimerHelper.createLiveChannel(context)
+    }
+
+    fun showBroadcastNotification(
+        context: Context,
+        title: String,
+        body: String,
+        url: String = "",
+        notificationId: Int = (title + body).hashCode()
+    ) {
+        createNotificationChannel(context)
+        val intent = if (url.startsWith("https://")) {
+            Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+        } else {
+            Intent(context, MainActivity::class.java)
+        }.apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, BROADCAST_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(notificationId, notification)
+        } catch (_: SecurityException) {
+            // Android 13+ notification permission may be denied.
+        }
     }
 
     fun showInstantTestNotification(context: Context) {
