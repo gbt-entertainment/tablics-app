@@ -1,3 +1,5 @@
+import { handlePushAdminCheck, handlePushBroadcast } from "./push.js";
+
 // Unified Cloudflare Worker for Tablics (https://tablics.shamxalrasul.workers.dev).
 // Uses KV Namespace binding variable name: Tablics (env.Tablics)
 // Optional Workers AI binding variable name: AI (env.AI)
@@ -140,6 +142,14 @@ export default {
     }
 
     if (!kv) return kvMissingResponse();
+
+    // 4a. Admin-only FCM broadcast endpoints
+    if (path === "/api/push/admin-check" && method === "POST") {
+      return handlePushAdminCheck(request, env);
+    }
+    if (path === "/api/push/broadcast" && method === "POST") {
+      return handlePushBroadcast(request, env);
+    }
 
     // 4b. OAuth 2.1 Endpoints for ChatGPT MCP
     if (path === "/oauth/register" && method === "POST") {
