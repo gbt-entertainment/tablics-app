@@ -116,6 +116,7 @@ import com.example.ui.auth.CardPasswordDialog
 import com.example.ui.components.CityPickerDialog
 import com.example.ui.components.CsvBackupDialog
 import com.example.ui.components.McpChatGptSection
+import com.example.ui.components.AdminBroadcastCard
 import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.QrShowDialog
 import com.example.ui.localization.AppL10nAuth
@@ -2002,6 +2003,10 @@ fun SyncSettingsScreen(
                     }
                 }
             }
+        }
+
+        item {
+            AdminBroadcastCard(cardId = studentIdCardData.cardId)
         }
 
         // --- SECTION 8: DANGER ZONE (CLEAR ALL) ---
