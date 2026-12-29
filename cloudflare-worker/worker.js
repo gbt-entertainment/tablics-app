@@ -1,4 +1,4 @@
-import { handlePushAdminCheck, handlePushBroadcast } from "./push.js";
+import { handlePushAdminCheck, handlePushBroadcast, handlePushUpdates } from "./push.js";
 
 // Unified Cloudflare Worker for Tablics (https://tablics.shamxalrasul.workers.dev).
 // Uses KV Namespace binding variable name: Tablics (env.Tablics)
@@ -143,8 +143,8 @@ export default {
 
     if (!kv) return kvMissingResponse();
 
-    // 4a. Admin-only FCM broadcast endpoints
-    if (path === "/api/push/admin-check" && method === "POST") {
+    // 4a. Admin broadcast and public polling endpoint
+    if (path === "/api/push/updates" && method === "GET") {\n      return handlePushUpdates(request, env);\n    }\n    if (path === "/api/push/admin-check" && method === "POST") {
       return handlePushAdminCheck(request, env);
     }
     if (path === "/api/push/broadcast" && method === "POST") {
