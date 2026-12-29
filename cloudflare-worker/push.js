@@ -51,15 +51,10 @@ export async function handlePushBroadcast(request, env) {
       body: JSON.stringify({
         message: {
           topic: PUSH_TOPIC,
-          notification: { title, body: messageBody },
-          data: targetUrl ? { url: targetUrl } : {},
-          android: {
-            priority: "HIGH",
-            notification: {
-              channel_id: "tablics_broadcast_channel",
-              sound: "default",
-            },
-          },
+          // Data-only high-priority messages are rendered by TablicsMessagingService,
+          // including while the app is in the background, so the optional URL is retained.
+          data: { title, body: messageBody, url: targetUrl },
+          android: { priority: "HIGH" },
         },
       }),
     });
