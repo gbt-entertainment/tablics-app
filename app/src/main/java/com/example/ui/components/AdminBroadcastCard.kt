@@ -131,7 +131,7 @@ fun AdminBroadcastCard(cardId: String) {
         ) {
             Text("Рассылка объявлений", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Отправка push-уведомлений всем пользователям Tablics. Доступ проверяется сервером.",
+                "Отправка объявлений всем пользователям Tablics через Cloudflare. Доступ администратора проверяется сервером.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -259,7 +259,7 @@ fun AdminBroadcastCard(cardId: String) {
                                         .put("body", message.trim())
                                         .put("url", url.trim())
                                 )
-                                status = "Рассылка передана Firebase Cloud Messaging."
+                                status = "Объявление сохранено в Cloudflare. Пользователи получат его при следующей проверке приложения (обычно от 15 минут и дольше)."
                                 title = ""
                                 message = ""
                                 url = ""
