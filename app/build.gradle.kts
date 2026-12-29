@@ -267,6 +267,7 @@ dependencies {
   implementation(platform(libs.firebase.bom))
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.auth)
+  implementation(libs.firebase.messaging)
 
   // Google Sign-In via Credential Manager & Google ID
   implementation(libs.androidx.credentials)
