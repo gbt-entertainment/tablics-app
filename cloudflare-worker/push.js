@@ -17,7 +17,7 @@ export async function handlePushUpdates(request, env) {
   const index = (await env.Tablics.get("push:broadcast:index", "json")) || [];
   const updates = [];
   for (const entry of index.slice(0, PUSH_HISTORY_LIMIT).reverse()) {
-    if (Number(entry.sentAtMs || 0) < since) continue;
+    if (Number(entry.sentAtMs || 0) <= since) continue;
     const item = await env.Tablics.get(`push:broadcast:${entry.id}`, "json");
     if (item && typeof item.title === "string" && typeof item.body === "string") {
       updates.push({ id: item.id, title: item.title, body: item.body, url: item.url || "", sentAtMs: item.sentAtMs });
