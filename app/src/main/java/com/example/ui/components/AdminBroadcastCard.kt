@@ -1,0 +1,194 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.example.data.classroom.PersistentServerConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+
+@Composable
+fun AdminBroadcastCard(cardId: String) {
+    if (cardId.length != 8) return
+
+    val scope = rememberCoroutineScope()
+    val client = remember { PersistentServerConfig.createResilientClient() }
+    val jsonMediaType = remember { "application/json; charset=utf-8".toMediaType() }
+
+    var password by remember { mutableStateOf("") }
+    var title by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    var authorized by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+
+    suspend fun post(path: String, payload: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("${PersistentServerConfig.customServerBaseUrl()}$path")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            val parsed = JSONObject(raw.ifBlank { "{}" })
+            if (!response.isSuccessful) {
+                throw IllegalStateException(parsed.optString("error").ifBlank { "Ошибка сервера: ${response.code}" })
+            }
+            parsed
+        }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("Рассылка объявлений", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Отправка push-уведомлений всем пользователям Tablics. Доступ проверяется сервером.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (!authorized) {
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it; status = "" },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Пароль аккаунта") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    enabled = !busy
+                )
+                Button(
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            status = ""
+                            try {
+                                val result = post(
+                                    "/api/push/admin-check",
+                                    JSONObject().put("cardId", cardId).put("password", password)
+                                )
+                                authorized = result.optBoolean("isAdmin")
+                                status = if (authorized) "Доступ администратора подтверждён." else "Нет прав администратора."
+                            } catch (error: Exception) {
+                                status = error.message ?: "Не удалось проверить доступ."
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                    enabled = password.isNotEmpty() && !busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (busy) "Проверка…" else "Проверить доступ")
+                }
+            } else {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it.take(80) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Заголовок") },
+                    singleLine = true,
+                    enabled = !busy
+                )
+                OutlinedTextField(
+                    value = message,
+                    onValueChange = { message = it.take(500) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Текст объявления") },
+                    minLines = 3,
+                    enabled = !busy
+                )
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Ссылка (необязательно, HTTPS)") },
+                    singleLine = true,
+                    enabled = !busy
+                )
+                Button(
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            status = ""
+                            try {
+                                post(
+                                    "/api/push/broadcast",
+                                    JSONObject()
+                                        .put("cardId", cardId)
+                                        .put("password", password)
+                                        .put("title", title.trim())
+                                        .put("body", message.trim())
+                                        .put("url", url.trim())
+                                )
+                                status = "Рассылка передана Firebase Cloud Messaging."
+                                title = ""
+                                message = ""
+                                url = ""
+                            } catch (error: Exception) {
+                                status = error.message ?: "Не удалось отправить рассылку."
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                    enabled = title.isNotBlank() && message.isNotBlank() && !busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (busy) "Отправка…" else "Отправить всем")
+                }
+                TextButton(
+                    onClick = {
+                        authorized = false
+                        password = ""
+                        title = ""
+                        message = ""
+                        url = ""
+                        status = ""
+                    },
+                    enabled = !busy
+                ) {
+                    Text("Закрыть панель администратора")
+                }
+            }
+
+            if (status.isNotBlank()) {
+                Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+    Spacer(modifier = Modifier.height(4.dp))
+}
