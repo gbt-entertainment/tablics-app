@@ -1,0 +1,42 @@
+name: Tablics push broadcast checks
+
+on:
+  push:
+    branches:
+      - feature/admin-push-broadcast
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  worker-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test Cloudflare Worker
+        run: node --test cloudflare-worker/*.test.mjs
+
+  android-compile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Compile Android app
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:compileDebugKotlin
