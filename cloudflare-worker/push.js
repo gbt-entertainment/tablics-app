@@ -9,6 +9,23 @@ export async function handlePushAdminCheck(request, env) {
   return json({ ok: true, isAdmin: true }, 200);
 }
 
+export async function handlePushUpdates(request, env) {
+  if (!env.Tablics) return json({ ok: false, error: "KV storage is not configured" }, 503);
+  const url = new URL(request.url);
+  const rawSince = Number(url.searchParams.get("since") || 0);
+  const since = Number.isFinite(rawSince) && rawSince > 0 ? rawSince : 0;
+  const index = (await env.Tablics.get("push:broadcast:index", "json")) || [];
+  const updates = [];
+  for (const entry of index.slice(0, PUSH_HISTORY_LIMIT).reverse()) {
+    if (Number(entry.sentAtMs || 0) <= since) continue;
+    const item = await env.Tablics.get(`push:broadcast:${entry.id}`, "json");
+    if (item && typeof item.title === "string" && typeof item.body === "string") {
+      updates.push({ id: item.id, title: item.title, body: item.body, url: item.url || "", sentAtMs: item.sentAtMs });
+    }
+  }
+  return json({ ok: true, updates }, 200);
+}
+
 export async function handlePushBroadcast(request, env) {
   const auth = await authenticatePushAdmin(request, env);
   if (!auth.ok) return json({ ok: false, error: auth.error }, auth.status);
@@ -34,64 +51,27 @@ export async function handlePushBroadcast(request, env) {
     }
   }
 
-  if (!env.FCM_SERVICE_ACCOUNT_JSON) {
-    return json({ ok: false, error: "FCM service account is not configured" }, 503);
-  }
-
+  const id = `${Date.now()}_${randomHex(6)}`;
+  const item = {
+    id,
+    title,
+    body: messageBody,
+    url: targetUrl,
+    sentAtMs: Date.now(),
+    sentByCardHash: auth.cardHash,
+  };
   try {
-    const serviceAccount = JSON.parse(env.FCM_SERVICE_ACCOUNT_JSON);
-    const accessToken = await getFcmAccessToken(serviceAccount);
-    const endpoint = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(serviceAccount.project_id)}/messages:send`;
-    const fcmResponse = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        message: {
-          topic: PUSH_TOPIC,
-          // Data-only high-priority messages are rendered by TablicsMessagingService,
-          // including while the app is in the background, so the optional URL is retained.
-          data: { title, body: messageBody, url: targetUrl },
-          android: { priority: "HIGH" },
-        },
-      }),
+    await env.Tablics.put(`push:broadcast:${id}`, JSON.stringify(item), { expirationTtl: 60 * 60 * 24 * 180 });
+    const index = (await env.Tablics.get("push:broadcast:index", "json")) || [];
+    index.unshift({ id, title, sentAtMs: item.sentAtMs });
+    await env.Tablics.put("push:broadcast:index", JSON.stringify(index.slice(0, PUSH_HISTORY_LIMIT)), {
+      expirationTtl: 60 * 60 * 24 * 180,
     });
-
-    if (!fcmResponse.ok) {
-      return json({ ok: false, error: "FCM delivery failed", upstreamStatus: fcmResponse.status }, 502);
-    }
-
-    const result = await fcmResponse.json();
-    const id = `${Date.now()}_${randomHex(6)}`;
-    const item = {
-      id,
-      title,
-      body: messageBody,
-      url: targetUrl,
-      topic: PUSH_TOPIC,
-      sentAtMs: Date.now(),
-      fcmMessageName: String(result.name || ""),
-      sentByCardHash: auth.cardHash,
-    };
-    let historySaved = true;
-    try {
-      await env.Tablics.put(`push:broadcast:${id}`, JSON.stringify(item), { expirationTtl: 60 * 60 * 24 * 180 });
-      const index = (await env.Tablics.get("push:broadcast:index", "json")) || [];
-      index.unshift({ id, title, sentAtMs: item.sentAtMs });
-      await env.Tablics.put("push:broadcast:index", JSON.stringify(index.slice(0, PUSH_HISTORY_LIMIT)), {
-        expirationTtl: 60 * 60 * 24 * 180,
-      });
-    } catch {
-      // FCM already accepted the message; do not report failure and cause a duplicate retry.
-      historySaved = false;
-    }
-
-    return json({ ok: true, id, sentAtMs: item.sentAtMs, topic: PUSH_TOPIC, historySaved }, 200);
   } catch {
-    return json({ ok: false, error: "FCM service configuration or request failed" }, 502);
+    return json({ ok: false, error: "Could not save broadcast" }, 503);
   }
+
+  return json({ ok: true, id, sentAtMs: item.sentAtMs, delivery: "polling" }, 200);
 }
 
 async function authenticatePushAdmin(request, env) {
