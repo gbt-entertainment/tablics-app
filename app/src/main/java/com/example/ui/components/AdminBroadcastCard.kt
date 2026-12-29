@@ -41,14 +41,14 @@ fun AdminBroadcastCard(cardId: String) {
     val client = remember { PersistentServerConfig.createResilientClient() }
     val jsonMediaType = remember { "application/json; charset=utf-8".toMediaType() }
 
-    var password by remember { mutableStateOf("") }
-    var title by remember { mutableStateOf("") }
-    var message by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("") }
-    var authorized by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("") }
-    var showConfirm by remember { mutableStateOf(false) }
+    var password by remember(cardId) { mutableStateOf("") }
+    var title by remember(cardId) { mutableStateOf("") }
+    var message by remember(cardId) { mutableStateOf("") }
+    var url by remember(cardId) { mutableStateOf("") }
+    var authorized by remember(cardId) { mutableStateOf(false) }
+    var busy by remember(cardId) { mutableStateOf(false) }
+    var status by remember(cardId) { mutableStateOf("") }
+    var showConfirm by remember(cardId) { mutableStateOf(false) }
 
     suspend fun post(path: String, payload: JSONObject): JSONObject = withContext(Dispatchers.IO) {
         val request = Request.Builder()
