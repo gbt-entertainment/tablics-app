@@ -75,14 +75,20 @@ export async function handlePushBroadcast(request, env) {
       fcmMessageName: String(result.name || ""),
       sentByCardHash: auth.cardHash,
     };
-    await env.Tablics.put(`push:broadcast:${id}`, JSON.stringify(item), { expirationTtl: 60 * 60 * 24 * 180 });
-    const index = (await env.Tablics.get("push:broadcast:index", "json")) || [];
-    index.unshift({ id, title, sentAtMs: item.sentAtMs });
-    await env.Tablics.put("push:broadcast:index", JSON.stringify(index.slice(0, PUSH_HISTORY_LIMIT)), {
-      expirationTtl: 60 * 60 * 24 * 180,
-    });
+    let historySaved = true;
+    try {
+      await env.Tablics.put(`push:broadcast:${id}`, JSON.stringify(item), { expirationTtl: 60 * 60 * 24 * 180 });
+      const index = (await env.Tablics.get("push:broadcast:index", "json")) || [];
+      index.unshift({ id, title, sentAtMs: item.sentAtMs });
+      await env.Tablics.put("push:broadcast:index", JSON.stringify(index.slice(0, PUSH_HISTORY_LIMIT)), {
+        expirationTtl: 60 * 60 * 24 * 180,
+      });
+    } catch {
+      // FCM already accepted the message; do not report failure and cause a duplicate retry.
+      historySaved = false;
+    }
 
-    return json({ ok: true, id, sentAtMs: item.sentAtMs, topic: PUSH_TOPIC }, 200);
+    return json({ ok: true, id, sentAtMs: item.sentAtMs, topic: PUSH_TOPIC, historySaved }, 200);
   } catch {
     return json({ ok: false, error: "FCM service configuration or request failed" }, 502);
   }
