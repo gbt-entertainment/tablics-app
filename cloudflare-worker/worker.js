@@ -144,7 +144,10 @@ export default {
     if (!kv) return kvMissingResponse();
 
     // 4a. Admin broadcast and public polling endpoint
-    if (path === "/api/push/updates" && method === "GET") {\n      return handlePushUpdates(request, env);\n    }\n    if (path === "/api/push/admin-check" && method === "POST") {
+    if (path === "/api/push/updates" && method === "GET") {
+      return handlePushUpdates(request, env);
+    }
+    if (path === "/api/push/admin-check" && method === "POST") {
       return handlePushAdminCheck(request, env);
     }
     if (path === "/api/push/broadcast" && method === "POST") {
