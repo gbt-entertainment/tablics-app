@@ -119,7 +119,7 @@ async function authenticatePushAdmin(request, env) {
 
   const cardHash = (await sha256Hex(`tablics:${cardId}`)).slice(0, 32);
   const account = await kv.get(`account:${cardHash}`, "json");
-  if (!account || !(await verifyAndroidPassword(password, account.passwordHash))) {
+  if (!account || normalizeCardId(account.cardId) !== cardId || !(await verifyAndroidPassword(password, account.passwordHash))) {
     await recordPushAuthFailure(rateKey, rate, kv);
     return { ok: false, status: 401, error: "Invalid administrator credentials" };
   }
@@ -204,8 +204,16 @@ async function getFcmAccessToken(serviceAccount) {
   return tokenData.access_token;
 }
 
-function readJson(request) {
-  return request.json().catch(() => null);
+async function readJson(request) {
+  const declaredLength = Number(request.headers.get("Content-Length") || 0);
+  if (declaredLength > 16_384) return null;
+  try {
+    const raw = await request.text();
+    if (!raw || raw.length > 16_384) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
 }
 
 function normalizeCardId(raw) {
