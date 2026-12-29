@@ -1,12 +1,13 @@
 name: Tablics push broadcast checks
 
 on:
-  push:
-    branches:
-      - feature/admin-push-broadcast
   pull_request:
     branches:
       - main
+
+concurrency:
+  group: push-broadcast-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
