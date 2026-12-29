@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -47,6 +48,7 @@ fun AdminBroadcastCard(cardId: String) {
     var authorized by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
+    var showConfirm by remember { mutableStateOf(false) }
 
     suspend fun post(path: String, payload: JSONObject): JSONObject = withContext(Dispatchers.IO) {
         val request = Request.Builder()
@@ -140,31 +142,7 @@ fun AdminBroadcastCard(cardId: String) {
                     enabled = !busy
                 )
                 Button(
-                    onClick = {
-                        scope.launch {
-                            busy = true
-                            status = ""
-                            try {
-                                post(
-                                    "/api/push/broadcast",
-                                    JSONObject()
-                                        .put("cardId", cardId)
-                                        .put("password", password)
-                                        .put("title", title.trim())
-                                        .put("body", message.trim())
-                                        .put("url", url.trim())
-                                )
-                                status = "Рассылка передана Firebase Cloud Messaging."
-                                title = ""
-                                message = ""
-                                url = ""
-                            } catch (error: Exception) {
-                                status = error.message ?: "Не удалось отправить рассылку."
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    },
+                    onClick = { showConfirm = true },
                     enabled = title.isNotBlank() && message.isNotBlank() && !busy,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -191,4 +169,66 @@ fun AdminBroadcastCard(cardId: String) {
         }
     }
     Spacer(modifier = Modifier.height(4.dp))
+
+    if (showConfirm) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) showConfirm = false },
+            title = { Text("Подтвердить рассылку?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(title.trim(), style = MaterialTheme.typography.titleSmall)
+                    Text(message.trim(), style = MaterialTheme.typography.bodyMedium)
+                    if (url.isNotBlank()) {
+                        Text(url.trim(), style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text(
+                        "Уведомление будет отправлено всем подписанным устройствам Tablics.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            status = ""
+                            try {
+                                post(
+                                    "/api/push/broadcast",
+                                    JSONObject()
+                                        .put("cardId", cardId)
+                                        .put("password", password)
+                                        .put("title", title.trim())
+                                        .put("body", message.trim())
+                                        .put("url", url.trim())
+                                )
+                                status = "Рассылка передана Firebase Cloud Messaging."
+                                title = ""
+                                message = ""
+                                url = ""
+                                showConfirm = false
+                            } catch (error: Exception) {
+                                status = error.message ?: "Не удалось отправить рассылку."
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (busy) "Отправка…" else "Отправить")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = { showConfirm = false }
+                ) {
+                    Text("Отмена")
+                }
+            }
+        )
+    }
 }
